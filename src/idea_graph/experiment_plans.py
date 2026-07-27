@@ -69,6 +69,14 @@ MAIN_METHOD_PLANS: dict[str, ExperimentMethodPlan] = {
         stop_when_mature=True,
         rationale="Exact literature-grounded AI-Researcher baseline under the shared benchmark-facing I/O contract.",
     ),
+    "ai-researcher-budget": ExperimentMethodPlan(
+        name="ai-researcher-budget",
+        baseline_name="ai-researcher-budget",
+        restarts=1,
+        max_rounds=1,
+        stop_when_mature=True,
+        rationale="Budget-scaled AI-Researcher filtering five generated seeds before four proposal expansions and ranking.",
+    ),
     "scipip": ExperimentMethodPlan(
         name="scipip",
         baseline_name="scipip",
@@ -77,6 +85,14 @@ MAIN_METHOD_PLANS: dict[str, ExperimentMethodPlan] = {
         stop_when_mature=True,
         rationale="Paper-faithful SciPIP baseline under the shared benchmark-facing I/O contract.",
     ),
+    "scipip-budget": ExperimentMethodPlan(
+        name="scipip-budget",
+        baseline_name="scipip-budget",
+        restarts=1,
+        max_rounds=1,
+        stop_when_mature=True,
+        rationale="Budget-scaled SciPIP with decomposition, inspiration, integration, two candidate expansions, and synthesis.",
+    ),
     "virsci": ExperimentMethodPlan(
         name="virsci",
         baseline_name="virsci",
@@ -84,6 +100,14 @@ MAIN_METHOD_PLANS: dict[str, ExperimentMethodPlan] = {
         max_rounds=1,
         stop_when_mature=True,
         rationale="Paper-faithful fixed-topic VirSci baseline under the shared benchmark-facing I/O contract.",
+    ),
+    "virsci-budget": ExperimentMethodPlan(
+        name="virsci-budget",
+        baseline_name="virsci-budget",
+        restarts=1,
+        max_rounds=1,
+        stop_when_mature=True,
+        rationale="Budget-scaled fixed-topic VirSci using six multi-agent discussion turns before synthesis.",
     ),
     "scipip-structured": ExperimentMethodPlan(
         name="scipip-structured",

@@ -19,6 +19,24 @@ ADAPTER_STATUS_EXACT_UPSTREAM = "exact-upstream"
 ADAPTER_STATUS_PAPER_FAITHFUL = "paper-faithful"
 ADAPTER_STATUS_EXCLUDED = "exclude-until-fixed-topic"
 
+BUDGET_SCALED_BASELINES: dict[str, tuple[str, dict[str, Any]]] = {
+    "ai-researcher-budget": (
+        "ai-researcher",
+        {"ideas_n": 5, "expansion_count": 4, "use_seed_filter": True},
+    ),
+    "scipip-budget": (
+        "scipip",
+        {"budget_scaled": True, "candidate_expansion_count": 2},
+    ),
+    "virsci-budget": ("virsci", {"discussion_turns": 6}),
+}
+
+VIRSCI_PERSONAS: tuple[tuple[str, str], ...] = (
+    ("ScientistAlpha", "frame why this topic matters now and surface the most important bottleneck."),
+    ("ScientistBeta", "propose the core mechanism and explain how it differs from nearby work."),
+    ("ScientistGamma", "stress-test feasibility, risks, and the evaluation design."),
+)
+
 
 def load_external_baseline_config(path: str | Path | None) -> dict[str, dict[str, Any]]:
     if path is None:
@@ -33,6 +51,52 @@ def load_external_baseline_config(path: str | Path | None) -> dict[str, dict[str
     return normalized
 
 
+def resolve_external_baseline_request(
+    baseline_name: str,
+    external_config: dict[str, dict[str, Any]] | None,
+) -> tuple[str, dict[str, Any]]:
+    config_map = external_config or {}
+    source_name, defaults = BUDGET_SCALED_BASELINES.get(
+        baseline_name,
+        (baseline_name, {}),
+    )
+    source_entry = config_map.get(source_name)
+    requested_entry = config_map.get(baseline_name)
+    requested_keys: set[str] = set()
+    if isinstance(requested_entry, dict):
+        entry = dict(source_entry) if isinstance(source_entry, dict) else {}
+        entry.update(requested_entry)
+        requested_keys = {str(key) for key in requested_entry}
+    elif isinstance(source_entry, dict):
+        entry = dict(source_entry)
+    else:
+        raise RuntimeError(
+            f"Baseline '{baseline_name}' requires --external-baseline-config with a matching "
+            f"'{baseline_name}' or '{source_name}' entry."
+        )
+    for key, value in defaults.items():
+        if key not in requested_keys:
+            entry[key] = value
+    entry["requested_baseline_name"] = baseline_name
+    entry["source_baseline_name"] = source_name
+    return source_name, entry
+
+
+def virsci_discussion_turn_specs(total_turns: int) -> list[tuple[str, str, int]]:
+    turn_count = max(2, int(total_turns))
+    specs: list[tuple[str, str, int]] = []
+    for turn_index in range(turn_count):
+        scientist_name, focus = VIRSCI_PERSONAS[turn_index % len(VIRSCI_PERSONAS)]
+        round_index = turn_index // len(VIRSCI_PERSONAS) + 1
+        if round_index > 1:
+            focus = (
+                "Reassess the accumulated discussion, identify what remains unresolved, and then "
+                + focus
+            )
+        specs.append((scientist_name, focus, round_index))
+    return specs
+
+
 def run_external_baseline(
     graph: IdeaGraph,
     *,
@@ -40,20 +104,19 @@ def run_external_baseline(
     external_config: dict[str, dict[str, Any]] | None,
     progress_callback: Callable[[str], None] | None = None,
 ) -> FinalProposal:
-    config_map = external_config or {}
-    entry = config_map.get(baseline_name)
-    if not isinstance(entry, dict):
-        raise RuntimeError(
-            f"Baseline '{baseline_name}' requires --external-baseline-config with a matching '{baseline_name}' entry."
-        )
+    source_name, entry = resolve_external_baseline_request(baseline_name, external_config)
     if not bool(entry.get("enabled", True)):
         raise RuntimeError(f"Baseline '{baseline_name}' is disabled in the external baseline config.")
+    graph.metadata["external_baseline_requested_name"] = baseline_name
+    graph.metadata["external_baseline_source_name"] = source_name
+    if baseline_name in BUDGET_SCALED_BASELINES:
+        graph.metadata["external_baseline_budget_scaled"] = True
 
-    if baseline_name == "ai-researcher":
+    if source_name == "ai-researcher":
         return _run_ai_researcher(graph, entry, progress_callback)
-    if baseline_name == "scipip":
+    if source_name == "scipip":
         return _run_scipip(graph, entry, progress_callback)
-    if baseline_name == "virsci":
+    if source_name == "virsci":
         return _run_virsci(graph, entry, progress_callback)
     raise RuntimeError(f"No external baseline adapter is registered for '{baseline_name}'.")
 
@@ -491,6 +554,8 @@ def _run_ai_researcher_openai_compatible(
 ) -> FinalProposal:
     from .baselines import BaselineSpec, _llm_ai_researcher_guided_proposal
 
+    baseline_name = _clean_text(config.get("requested_baseline_name")) or "ai-researcher"
+
     _stamp_external_baseline_metadata(
         graph,
         execution_mode="openai-compatible",
@@ -505,7 +570,7 @@ def _run_ai_researcher_openai_compatible(
     backend = _build_ai_researcher_openai_backend(config)
     workspace = _make_workspace(
         config,
-        baseline_name="ai-researcher",
+        baseline_name=baseline_name,
         instance_name=_clean_text(graph.metadata.get("instance_name")) or _clean_text(graph.topic) or "run",
     )
     graph.metadata["external_baseline_workspace"] = str(workspace)
@@ -517,8 +582,8 @@ def _run_ai_researcher_openai_compatible(
     graph.metadata["external_baseline_backend"] = sanitized_backend
 
     baseline = BaselineSpec(
-        name="ai-researcher",
-        display_name="AI-Researcher",
+        name=baseline_name,
+        display_name="AI-Researcher-Budget" if baseline_name.endswith("-budget") else "AI-Researcher",
         strategy="external",
         description=(
             "Repository-local AI-Researcher compatible path that preserves the "
@@ -527,6 +592,8 @@ def _run_ai_researcher_openai_compatible(
         ),
         prompt_style="ai_researcher_guided",
         candidate_count=max(2, int(config.get("ideas_n", 4) or 4)),
+        expansion_count=max(1, int(config.get("expansion_count", 0) or 0)),
+        use_seed_filter=bool(config.get("use_seed_filter", False)),
     )
 
     _emit(
@@ -812,21 +879,33 @@ def _run_scipip_openai_compatible(
 ) -> FinalProposal:
     from .baselines import _baseline_postprocess_proposal, _llm_json_object, _proposal_from_payload, get_baseline_spec
 
+    baseline_name = _clean_text(config.get("requested_baseline_name")) or "scipip"
+    budget_scaled = bool(config.get("budget_scaled", False))
+    preserved_stages = [
+        "problem_decomposition",
+        "reference_inspiration",
+        "idea_synthesis",
+    ]
+    if budget_scaled:
+        preserved_stages = [
+            "problem_decomposition",
+            "brainstorm_and_reference_inspiration",
+            "idea_integration",
+            "candidate_expansion",
+            "idea_synthesis",
+        ]
+
     _stamp_external_baseline_metadata(
         graph,
         execution_mode="openai-compatible",
         adapter_status=ADAPTER_STATUS_PAPER_FAITHFUL,
         local_fallback=False,
-        preserved_stages=[
-            "problem_decomposition",
-            "reference_inspiration",
-            "idea_synthesis",
-        ],
+        preserved_stages=preserved_stages,
     )
     repo_root = _require_path(config.get("repo_path"), label="SciPIP repo_path")
     workspace = _make_workspace(
         config,
-        baseline_name="scipip",
+        baseline_name=baseline_name,
         instance_name=_clean_text(graph.metadata.get("instance_name")) or _clean_text(graph.topic) or "run",
     )
     graph.metadata["external_baseline_workspace"] = str(workspace)
@@ -837,7 +916,29 @@ def _run_scipip_openai_compatible(
 
     packet = _benchmark_context_packet(graph)
     decomposition_path = workspace / "scipip_decomposition.json"
+    inspiration_path = workspace / "scipip_inspiration.json"
+    integration_path = workspace / "scipip_integration.json"
+    candidate_expansions_path = workspace / "scipip_candidate_expansions.json"
     proposal_path = workspace / "scipip_proposal.json"
+
+    decomposition_system_prompt = (
+        "You are emulating the decomposition stage of SciPIP under a fixed benchmark packet. "
+        "Preserve background-conditioned problem formulation, visible-reference inspiration mining, "
+        "and a concise integrated direction. Use only the provided topic and visible references. "
+        "Return one strict JSON object only. "
+        'Schema: {"research_problem":"...","rationales":["..."],'
+        '"reference_inspirations":[{"title":"...","inspiration":"..."}],'
+        '"integrated_direction":"...","experiment_axes":["..."],"candidate_title":"..."}'
+    )
+    if budget_scaled:
+        decomposition_system_prompt = (
+            "You are executing SciPIP's background-expansion and problem-decomposition stages under a fixed "
+            "benchmark packet. Expand the scientific context, isolate one precise research problem, and identify "
+            "the experiment axes that any viable idea must address. Do not generate inspirations or final ideas yet. "
+            "Use only the provided topic and visible references. Return one strict JSON object only. "
+            'Schema: {"expanded_background":"...","research_problem":"...",'
+            '"rationales":["..."],"experiment_axes":["..."],"candidate_title":"..."}'
+        )
 
     _emit(progress_callback, "SciPIP: decomposing benchmark background into a structured research problem.")
     decomposition_payload, decomposition_trace = _llm_json_object(
@@ -846,15 +947,7 @@ def _run_scipip_openai_compatible(
         messages=[
             {
                 "role": "system",
-                "content": (
-                    "You are emulating the decomposition stage of SciPIP under a fixed benchmark packet. "
-                    "Preserve background-conditioned problem formulation, visible-reference inspiration mining, "
-                    "and a concise integrated direction. Use only the provided topic and visible references. "
-                    "Return one strict JSON object only. "
-                    'Schema: {"research_problem":"...","rationales":["..."],'
-                    '"reference_inspirations":[{"title":"...","inspiration":"..."}],'
-                    '"integrated_direction":"...","experiment_axes":["..."],"candidate_title":"..."}'
-                ),
+                "content": decomposition_system_prompt,
             },
             {
                 "role": "user",
@@ -867,6 +960,164 @@ def _run_scipip_openai_compatible(
     _append_external_trace(graph, stage="scipip_problem_decomposition", trace=decomposition_trace)
     _write_json_artifact(decomposition_path, decomposition_payload)
 
+    inspiration_payload: dict[str, Any] = {}
+    integration_payload: dict[str, Any] = {}
+    candidate_expansions: list[dict[str, Any]] = []
+    if budget_scaled:
+        _emit(progress_callback, "SciPIP-Budget: brainstorming and extracting reference-grounded inspirations.")
+        inspiration_payload, inspiration_trace = _llm_json_object(
+            backend,
+            role="SciPIPInspiration",
+            messages=[
+                {
+                    "role": "system",
+                    "content": (
+                        "You are executing SciPIP's brainstorming and reference-inspiration stages under a fixed "
+                        "benchmark packet. Develop diverse mechanism-level directions from the decomposition and "
+                        "visible references without changing the benchmark topic. Return one strict JSON object only. "
+                        'Schema: {"brainstorm":["..."],"reference_inspirations":'
+                        '[{"title":"...","inspiration":"..."}],"candidate_directions":["..."]}'
+                    ),
+                },
+                {
+                    "role": "user",
+                    "content": json.dumps(
+                        {**packet, "decomposition": decomposition_payload},
+                        ensure_ascii=False,
+                        indent=2,
+                    ),
+                },
+            ],
+            temperature=0.3,
+            max_tokens=1800,
+        )
+        _append_external_trace(graph, stage="scipip_brainstorm_inspiration", trace=inspiration_trace)
+        _write_json_artifact(inspiration_path, inspiration_payload)
+
+        _emit(progress_callback, "SciPIP-Budget: integrating inspirations into candidate research ideas.")
+        integration_payload, integration_trace = _llm_json_object(
+            backend,
+            role="SciPIPIdeaIntegration",
+            messages=[
+                {
+                    "role": "system",
+                    "content": (
+                        "You are executing SciPIP's idea-integration stage. Integrate the structured problem, "
+                        "brainstorm, and reference inspirations into two substantively different candidate ideas. "
+                        "Keep both candidates testable and benchmark-faithful. Return one strict JSON object only. "
+                        'Schema: {"candidate_ideas":[{"title":"...","hypothesis":"...",'
+                        '"method":"...","evaluation":"..."}]}'
+                    ),
+                },
+                {
+                    "role": "user",
+                    "content": json.dumps(
+                        {
+                            **packet,
+                            "decomposition": decomposition_payload,
+                            "inspiration": inspiration_payload,
+                        },
+                        ensure_ascii=False,
+                        indent=2,
+                    ),
+                },
+            ],
+            temperature=0.4,
+            max_tokens=1800,
+        )
+        _append_external_trace(graph, stage="scipip_idea_integration", trace=integration_trace)
+        _write_json_artifact(integration_path, integration_payload)
+
+        raw_candidates = integration_payload.get("candidate_ideas", [])
+        integrated_candidates = [
+            candidate
+            for candidate in raw_candidates
+            if isinstance(candidate, dict)
+        ] if isinstance(raw_candidates, list) else []
+        if not integrated_candidates:
+            integrated_candidates = [
+                {
+                    "title": decomposition_payload.get("candidate_title", ""),
+                    "hypothesis": decomposition_payload.get("integrated_direction", ""),
+                    "method": decomposition_payload.get("integrated_direction", ""),
+                    "evaluation": decomposition_payload.get("experiment_axes", []),
+                }
+            ]
+        expansion_count = max(1, int(config.get("candidate_expansion_count", 2) or 2))
+        for candidate_index in range(expansion_count):
+            candidate = integrated_candidates[candidate_index % len(integrated_candidates)]
+            _emit(
+                progress_callback,
+                f"SciPIP-Budget: expanding integrated candidate {candidate_index + 1}/{expansion_count}.",
+            )
+            expansion_payload, expansion_trace = _llm_json_object(
+                backend,
+                role="SciPIPCandidateExpansion",
+                messages=[
+                    {
+                        "role": "system",
+                        "content": (
+                            "You are executing SciPIP's per-candidate idea-expansion stage. Expand exactly one "
+                            "integrated candidate into a detailed, testable research proposal while preserving its "
+                            "core mechanism and the fixed benchmark topic. Use only the visible benchmark packet and "
+                            "references. Return one strict JSON object only with the fields "
+                            '{"title","problem","existing_methods","motivation","hypothesis","method",'
+                            '"evaluation","significance","caveats"}.'
+                        ),
+                    },
+                    {
+                        "role": "user",
+                        "content": json.dumps(
+                            {
+                                **packet,
+                                "decomposition": decomposition_payload,
+                                "inspiration": inspiration_payload,
+                                "candidate_index": candidate_index,
+                                "integrated_candidate": candidate,
+                            },
+                            ensure_ascii=False,
+                            indent=2,
+                        ),
+                    },
+                ],
+                temperature=0.3,
+                max_tokens=1800,
+            )
+            candidate_expansions.append(expansion_payload)
+            _append_external_trace(
+                graph,
+                stage="scipip_candidate_expansion",
+                trace={"candidate_index": candidate_index, **expansion_trace},
+            )
+        _write_json_artifact(candidate_expansions_path, candidate_expansions)
+
+    proposal_context: dict[str, Any] = {
+        **packet,
+        "decomposition": decomposition_payload,
+    }
+    if budget_scaled:
+        proposal_context.update(
+            {
+                "inspiration": inspiration_payload,
+                "integrated_candidates": integration_payload,
+                "expanded_candidates": candidate_expansions,
+            }
+        )
+
+    synthesis_system_prompt = (
+        "You are emulating SciPIP's idea-synthesis stage for scientific paper ideation. "
+        "Expand the structured decomposition into one strong proposal without changing the benchmark topic. "
+        "Use only visible references and decomposition notes. Return one strict JSON object only with the "
+        'fields {"title","problem","existing_methods","motivation","hypothesis","method","evaluation","significance","caveats"}.'
+    )
+    if budget_scaled:
+        synthesis_system_prompt = (
+            "You are executing SciPIP's final synthesis stage. Select the strongest expanded candidate using the "
+            "structured problem, brainstorm, and reference inspirations. Preserve the benchmark "
+            "topic and make the mechanism and evaluation plan concrete. Return one strict JSON object only with the "
+            'fields {"title","problem","existing_methods","motivation","hypothesis","method","evaluation","significance","caveats"}.'
+        )
+
     _emit(progress_callback, "SciPIP: synthesizing the final benchmark-faithful proposal from the decomposition notes.")
     proposal_payload, proposal_trace = _llm_json_object(
         backend,
@@ -874,20 +1125,12 @@ def _run_scipip_openai_compatible(
         messages=[
             {
                 "role": "system",
-                "content": (
-                    "You are emulating SciPIP's idea-synthesis stage for scientific paper ideation. "
-                    "Expand the structured decomposition into one strong proposal without changing the benchmark topic. "
-                    "Use only visible references and decomposition notes. Return one strict JSON object only with the "
-                    'fields {"title","problem","existing_methods","motivation","hypothesis","method","evaluation","significance","caveats"}.'
-                ),
+                "content": synthesis_system_prompt,
             },
             {
                 "role": "user",
                 "content": json.dumps(
-                    {
-                        **packet,
-                        "decomposition": decomposition_payload,
-                    },
+                    proposal_context,
                     ensure_ascii=False,
                     indent=2,
                 ),
@@ -901,6 +1144,11 @@ def _run_scipip_openai_compatible(
 
     graph.metadata["external_baseline_selected_file"] = str(proposal_path)
     graph.metadata["external_baseline_decomposition_file"] = str(decomposition_path)
+    if budget_scaled:
+        graph.metadata["external_baseline_inspiration_file"] = str(inspiration_path)
+        graph.metadata["external_baseline_integration_file"] = str(integration_path)
+        graph.metadata["external_baseline_candidate_expansions_file"] = str(candidate_expansions_path)
+        graph.metadata["external_baseline_budget_scaled"] = True
     proposal = _proposal_from_payload(proposal_payload)
     return _baseline_postprocess_proposal(graph, get_baseline_spec("scipip"), proposal)
 
@@ -988,6 +1236,8 @@ def _run_virsci_fixed_topic(
 ) -> FinalProposal:
     from .baselines import _baseline_postprocess_proposal, _llm_json_object, _proposal_from_payload, get_baseline_spec
 
+    baseline_name = _clean_text(config.get("requested_baseline_name")) or "virsci"
+
     _stamp_external_baseline_metadata(
         graph,
         execution_mode="benchmark-fixed-topic",
@@ -1005,7 +1255,7 @@ def _run_virsci_fixed_topic(
 
     workspace = _make_workspace(
         config,
-        baseline_name="virsci",
+        baseline_name=baseline_name,
         instance_name=_clean_text(graph.metadata.get("instance_name")) or _clean_text(graph.topic) or "run",
     )
     graph.metadata["external_baseline_workspace"] = str(workspace)
@@ -1016,14 +1266,10 @@ def _run_virsci_fixed_topic(
 
     packet = _benchmark_context_packet(graph)
     discussion_turns = max(2, int(config.get("discussion_turns", 3) or 3))
-    personas = [
-        ("ScientistAlpha", "frame why this topic matters now and surface the most important bottleneck."),
-        ("ScientistBeta", "propose the core mechanism and explain how it differs from nearby work."),
-        ("ScientistGamma", "stress-test feasibility, risks, and the evaluation design."),
-    ][:discussion_turns]
+    turn_specs = virsci_discussion_turn_specs(discussion_turns)
     discussion_rows: list[dict[str, object]] = []
 
-    for scientist_name, focus in personas:
+    for turn_index, (scientist_name, focus, round_index) in enumerate(turn_specs, start=1):
         _emit(progress_callback, f"VirSci: collecting discussion turn from {scientist_name}.")
         discussion_payload, discussion_trace = _llm_json_object(
             backend,
@@ -1033,6 +1279,7 @@ def _run_virsci_fixed_topic(
                     "role": "system",
                     "content": (
                         f"You are {scientist_name} in a VirSci-style multi-agent scientific discussion. "
+                        f"This is discussion round {round_index}. "
                         f"Your focus is: {focus} "
                         "The benchmark topic is fixed and may not be changed. "
                         "Respond with one strict JSON object only. "
@@ -1056,9 +1303,14 @@ def _run_virsci_fixed_topic(
             max_tokens=1400,
         )
         discussion_rows.append(discussion_payload)
+        trace_stage = (
+            f"virsci_discussion_{scientist_name.lower()}"
+            if len(turn_specs) <= len(VIRSCI_PERSONAS)
+            else f"virsci_discussion_turn_{turn_index}_{scientist_name.lower()}"
+        )
         _append_external_trace(
             graph,
-            stage=f"virsci_discussion_{scientist_name.lower()}",
+            stage=trace_stage,
             trace=discussion_trace,
         )
 
@@ -1102,5 +1354,10 @@ def _run_virsci_fixed_topic(
     graph.metadata["external_baseline_discussion_file"] = str(transcript_path)
     graph.metadata["external_baseline_selected_file"] = str(proposal_path)
     graph.metadata["external_baseline_discussion_turns"] = len(discussion_rows)
+    graph.metadata["external_baseline_discussion_rounds"] = max(
+        row[2] for row in turn_specs
+    )
+    if baseline_name.endswith("-budget"):
+        graph.metadata["external_baseline_budget_scaled"] = True
     proposal = _proposal_from_payload(proposal_payload)
     return _baseline_postprocess_proposal(graph, get_baseline_spec("virsci"), proposal)

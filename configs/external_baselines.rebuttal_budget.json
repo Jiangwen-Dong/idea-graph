@@ -1,0 +1,59 @@
+{
+  "ai-researcher-budget": {
+    "enabled": true,
+    "execution_mode": "openai-compatible",
+    "workspace_root": "outputs/rebuttal_2026/budget_match/workspaces",
+    "ideas_n": 5,
+    "expansion_count": 4,
+    "use_seed_filter": true,
+    "openai_compatible": {
+      "base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+      "api_key_env": "DASHSCOPE_API_KEY",
+      "model": "qwen3-8b",
+      "provider": "dashscope",
+      "reasoning_mode": "auto",
+      "temperature": 0.2,
+      "max_tokens": 1400,
+      "timeout_seconds": 90,
+      "max_retries": 2
+    },
+    "repo_path": ".tmp-baselines/AI-Researcher"
+  },
+  "scipip-budget": {
+    "enabled": true,
+    "execution_mode": "openai-compatible",
+    "workspace_root": "outputs/rebuttal_2026/budget_match/workspaces",
+    "budget_scaled": true,
+    "candidate_expansion_count": 2,
+    "openai_compatible": {
+      "base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+      "api_key_env": "DASHSCOPE_API_KEY",
+      "model": "qwen3-8b",
+      "provider": "dashscope",
+      "reasoning_mode": "auto",
+      "temperature": 0.2,
+      "max_tokens": 1800,
+      "timeout_seconds": 90,
+      "max_retries": 2
+    },
+    "repo_path": ".tmp-baselines/SciPIP"
+  },
+  "virsci-budget": {
+    "enabled": true,
+    "execution_mode": "benchmark-fixed-topic",
+    "workspace_root": "outputs/rebuttal_2026/budget_match/workspaces",
+    "discussion_turns": 6,
+    "openai_compatible": {
+      "base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+      "api_key_env": "DASHSCOPE_API_KEY",
+      "model": "qwen3-8b",
+      "provider": "dashscope",
+      "reasoning_mode": "auto",
+      "temperature": 0.2,
+      "max_tokens": 1600,
+      "timeout_seconds": 90,
+      "max_retries": 2
+    },
+    "repo_path": ".tmp-baselines/Virtual-Scientists"
+  }
+}

@@ -37,6 +37,8 @@ class BaselineSpec:
     reference_target: str = ""
     prompt_style: str = ""
     candidate_count: int = 1
+    expansion_count: int = 0
+    use_seed_filter: bool = False
     runtime_controller: str = ""
     runtime_protocol: str = ""
     metadata_overrides: dict[str, Any] | None = None
@@ -450,17 +452,38 @@ BASELINE_SPECS: dict[str, BaselineSpec] = {
         strategy="external",
         description="External wrapper that runs the official AI-Researcher ideation pipeline from its upstream repository.",
     ),
+    "ai-researcher-budget": BaselineSpec(
+        name="ai-researcher-budget",
+        display_name="AI-Researcher-Budget",
+        strategy="external",
+        description="Budget-scaled AI-Researcher wrapper filtering five seeds before four native proposal expansions.",
+        reference_target="AI-Researcher",
+    ),
     "scipip": BaselineSpec(
         name="scipip",
         display_name="SciPIP",
         strategy="external",
         description="External wrapper that runs the official SciPIP pipeline from its upstream repository.",
     ),
+    "scipip-budget": BaselineSpec(
+        name="scipip-budget",
+        display_name="SciPIP-Budget",
+        strategy="external",
+        description="Budget-scaled SciPIP wrapper with explicit inspiration, integration, and per-candidate expansion stages.",
+        reference_target="SciPIP",
+    ),
     "virsci": BaselineSpec(
         name="virsci",
         display_name="VirSci",
         strategy="external",
         description="External wrapper that runs the official Virtual-Scientists pipeline from its upstream repository when the task setting is supported.",
+    ),
+    "virsci-budget": BaselineSpec(
+        name="virsci-budget",
+        display_name="VirSci-Budget",
+        strategy="external",
+        description="Budget-scaled VirSci wrapper using additional native multi-agent discussion turns.",
+        reference_target="VirSci",
     ),
     "ai-researcher-guided": BaselineSpec(
         name="ai-researcher-guided",
@@ -1770,6 +1793,70 @@ def _normalize_seed_idea_payload(payload: dict[str, Any]) -> dict[str, str]:
     }
 
 
+def _ai_researcher_seed_selection_system_prompt(
+    baseline: BaselineSpec,
+    *,
+    selection_count: int,
+) -> str:
+    guidance = PROMPT_STYLE_GUIDANCE.get(baseline.prompt_style, "")
+    return (
+        "You are implementing AI-Researcher's candidate-filtering stage. "
+        f"{guidance} "
+        f"Select exactly {selection_count} seed ideas for full proposal expansion. "
+        "Prioritize benchmark fidelity, mechanism diversity, scientific novelty, testability, and feasibility. "
+        "Return strict JSON only, with zero-based unique indices in preference order. "
+        'JSON schema: {"selected_indices":[0],"reason":"..."}'
+    )
+
+
+def _ai_researcher_seed_selection_user_prompt(
+    graph: IdeaGraph,
+    baseline: BaselineSpec,
+    seed_ideas: list[dict[str, str]],
+    *,
+    selection_count: int,
+) -> str:
+    payload = {
+        "baseline": asdict(baseline),
+        "input_packet": graph.metadata.get("benchmark_input_packet", {}),
+        "focus_constraints": _ai_researcher_focus_constraints(graph),
+        "anchor_terms": _ai_researcher_anchor_terms(graph),
+        "selection_count": selection_count,
+        "seed_ideas": [
+            {"index": index, **seed_idea}
+            for index, seed_idea in enumerate(seed_ideas)
+        ],
+    }
+    return json.dumps(payload, ensure_ascii=False, indent=2)
+
+
+def _resolve_selected_seed_indices(
+    payload: dict[str, Any],
+    *,
+    total_count: int,
+    selection_count: int,
+) -> list[int]:
+    target_count = min(max(1, selection_count), max(1, total_count))
+    raw_indices = payload.get("selected_indices", [])
+    values = raw_indices if isinstance(raw_indices, list) else []
+    selected: list[int] = []
+    for value in values:
+        try:
+            index = int(value)
+        except (TypeError, ValueError):
+            continue
+        if 0 <= index < total_count and index not in selected:
+            selected.append(index)
+        if len(selected) == target_count:
+            return selected
+    for index in range(total_count):
+        if index not in selected:
+            selected.append(index)
+        if len(selected) == target_count:
+            break
+    return selected
+
+
 def _ai_researcher_expansion_system_prompt(baseline: BaselineSpec) -> str:
     guidance = PROMPT_STYLE_GUIDANCE.get(baseline.prompt_style, "")
     return (
@@ -2033,15 +2120,67 @@ def _llm_ai_researcher_guided_proposal(
         {"stage": "seed_idea_generation", "baseline": baseline.name, **seed_trace}
     )
 
+    selected_seed_indices = list(range(len(seed_ideas)))
+    if baseline.use_seed_filter:
+        selection_count = min(
+            max(1, baseline.expansion_count or len(seed_ideas)),
+            len(seed_ideas),
+        )
+        emit_progress(
+            graph,
+            progress_callback,
+            stage="baseline_seed_selection",
+            message=f"Baseline '{baseline.name}': filtering seeds before proposal expansion.",
+        )
+        seed_selection_payload, seed_selection_trace = _llm_json_object(
+            backend,
+            role="BaselineSeedSelection",
+            messages=[
+                {
+                    "role": "system",
+                    "content": _ai_researcher_seed_selection_system_prompt(
+                        baseline,
+                        selection_count=selection_count,
+                    ),
+                },
+                {
+                    "role": "user",
+                    "content": _ai_researcher_seed_selection_user_prompt(
+                        graph,
+                        baseline,
+                        seed_ideas,
+                        selection_count=selection_count,
+                    ),
+                },
+            ],
+            temperature=0.0,
+            max_tokens=900,
+        )
+        selected_seed_indices = _resolve_selected_seed_indices(
+            seed_selection_payload,
+            total_count=len(seed_ideas),
+            selection_count=selection_count,
+        )
+        graph.metadata["ai_researcher_guided_selected_seed_indices"] = selected_seed_indices
+        graph.metadata.setdefault("baseline_traces", []).append(
+            {
+                "stage": "seed_idea_selection",
+                "baseline": baseline.name,
+                **seed_selection_trace,
+            }
+        )
+
     candidates: list[FinalProposal] = []
     expansion_errors: list[dict[str, str]] = []
-    for index, seed_idea in enumerate(seed_ideas):
+    selected_seed_ideas = [(index, seed_ideas[index]) for index in selected_seed_indices]
+    for expansion_index, (index, seed_idea) in enumerate(selected_seed_ideas):
         emit_progress(
             graph,
             progress_callback,
             stage="baseline_candidate_expansion",
             message=(
-                f"Baseline '{baseline.name}': expanding seed candidate {index + 1}/{len(seed_ideas)}"
+                f"Baseline '{baseline.name}': expanding selected seed "
+                f"{expansion_index + 1}/{len(selected_seed_ideas)}"
             ),
         )
         try:
