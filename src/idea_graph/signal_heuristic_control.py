@@ -14,6 +14,18 @@ from .controller_protocol import (
 from .models import IdeaGraph
 
 
+SIGNAL_HEURISTIC_COMMIT_THRESHOLD = 0.58
+SIGNAL_HEURISTIC_COMMIT_THRESHOLDS = {
+    1: 0.95,
+    2: 0.74,
+    3: 0.62,
+    4: 0.58,
+    5: 0.55,
+    6: 0.53,
+}
+SIGNAL_HEURISTIC_MIN_COMMIT_ROUND = 2
+
+
 _GROUNDING_TARGET = 0.72
 _COMPLETENESS_TARGET = 0.72
 _CONTRADICTION_LOAD_TARGET = 0.18
@@ -617,6 +629,9 @@ class SignalHeuristicController:
 
 __all__ = [
     "SIGNAL_NAMES",
+    "SIGNAL_HEURISTIC_COMMIT_THRESHOLD",
+    "SIGNAL_HEURISTIC_COMMIT_THRESHOLDS",
+    "SIGNAL_HEURISTIC_MIN_COMMIT_ROUND",
     "SignalHeuristicController",
     "compute_graph_signals",
     "compute_signal_deficits",

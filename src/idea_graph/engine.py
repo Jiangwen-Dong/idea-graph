@@ -1813,6 +1813,7 @@ def _record_runtime_controller_trace(
     selected_candidate: dict[str, object],
     controller_decision: dict[str, object],
     scored_candidates: Sequence[Mapping[str, object]],
+    signal_teacher_candidate: Mapping[str, object] | None = None,
 ) -> None:
     def _snapshot(candidate: Mapping[str, object]) -> dict[str, object]:
         target_ids = candidate.get("target_ids", ())
@@ -1875,6 +1876,20 @@ def _record_runtime_controller_trace(
             )[:6]
         ],
     }
+    if signal_teacher_candidate is not None:
+        signal_teacher_snapshot = _snapshot(signal_teacher_candidate)
+        entry.update(
+            {
+                "signal_teacher_candidate_id": signal_teacher_snapshot["candidate_id"],
+                "signal_teacher_kind": signal_teacher_snapshot["kind"],
+                "signal_teacher_targets": signal_teacher_snapshot["target_ids"],
+                "signal_teacher_payload": signal_teacher_snapshot["payload"],
+                "signal_teacher_selected_source": signal_teacher_candidate.get(
+                    "controller_selected_source"
+                ),
+                "signal_teacher_candidate": signal_teacher_snapshot,
+            }
+        )
     controller_log = graph.metadata.setdefault("runtime_controller_log", [])
     if isinstance(controller_log, list):
         controller_log.append(entry)

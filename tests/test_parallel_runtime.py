@@ -18,7 +18,11 @@ from idea_graph.models import (
     ParallelRoleDecisionRecord,
     ParallelRoleRoundResult,
 )
-from idea_graph.parallel_runtime import _runtime_commit_check, execute_parallel_role_round
+from idea_graph.parallel_runtime import (
+    _maybe_apply_runtime_controller,
+    _runtime_commit_check,
+    execute_parallel_role_round,
+)
 from idea_graph.relation_graph_runtime_critic import RelationGraphRuntimeConfig
 from idea_graph.signal_heuristic_control import SignalHeuristicController
 
@@ -525,6 +529,180 @@ def test_parallel_runtime_passes_utility_feedback_to_runtime_controller(monkeypa
     assert "support" in first_state["utility_breakdown"]
     assert "evidence" in first_state["utility_breakdown"]
     assert "coherence" in first_state["utility_breakdown"]
+
+
+def test_parallel_runtime_logs_exact_signal_teacher_counterfactual_with_own_diversity(
+    monkeypatch,
+) -> None:
+    roles = ("MechanismProposer", "EvaluationDesigner")
+    graph = IdeaGraph(topic="topic", literature=["paper a"])
+    build_seed_graphs(graph)
+    merge_seed_graphs(graph)
+    snapshot = graph
+
+    def fake_candidate_specs(
+        graph,
+        *,
+        round_name,
+        role,
+        decision,
+        runtime_protocol,
+    ):
+        del graph, round_name, decision, runtime_protocol
+        return [
+            {
+                "candidate_id": f"{role}::repair-shared",
+                "kind": "propose_repair",
+                "target_ids": ["N001"],
+                "payload": {"repair": "shared"},
+            },
+            {
+                "candidate_id": f"{role}::repair-distinct",
+                "kind": "propose_repair",
+                "target_ids": [f"{role}::target"],
+                "payload": {"repair": "distinct"},
+            },
+            {
+                "candidate_id": f"{role}::skip",
+                "kind": "skip",
+                "target_ids": [],
+                "payload": {},
+            },
+        ]
+
+    def fake_teacher_choose(self, *, round_name, role, candidate_specs, graph):
+        del self, round_name, graph
+        scored = [
+            {**candidate, "critic_score": 3.0 - index}
+            for index, candidate in enumerate(candidate_specs)
+        ]
+        return {
+            "candidate_id": f"{role}::repair-shared",
+            "selected_source": "signal_heuristic_control",
+            "scored_candidates": tuple(scored),
+        }
+
+    def fake_learned_selector(
+        graph,
+        *,
+        round_name,
+        role,
+        state_features,
+        candidate_specs,
+        heuristic_candidate_id,
+        runtime_bundle,
+        config,
+    ):
+        del graph, round_name, state_features, heuristic_candidate_id, runtime_bundle, config
+        selected = next(candidate for candidate in candidate_specs if candidate["kind"] == "skip")
+        return SimpleNamespace(
+            selected_spec={**selected, "critic_score": 10.0},
+            policy_decision=SimpleNamespace(
+                selected_candidate_id=selected["candidate_id"],
+                selected_source="critic",
+                override_margin=1.0,
+                used_heuristic_fallback=False,
+            ),
+            scored_candidates=tuple(
+                {**candidate, "critic_score": 10.0 if candidate["kind"] == "skip" else 0.0}
+                for candidate in candidate_specs
+            ),
+        )
+
+    monkeypatch.setattr("idea_graph.parallel_runtime._controller_candidate_specs", fake_candidate_specs)
+    monkeypatch.setattr(SignalHeuristicController, "choose", fake_teacher_choose)
+    monkeypatch.setattr(
+        "idea_graph.parallel_runtime.select_relation_graph_critic_candidate",
+        fake_learned_selector,
+    )
+
+    raw_decisions = [
+        (
+            role,
+            ActionDecision(kind="skip", target_ids=[], payload={}, rationale="raw"),
+        )
+        for role in roles
+    ]
+    controlled, used_controller = _maybe_apply_runtime_controller(
+        graph,
+        snapshot=snapshot,
+        round_name="Round2",
+        raw_decisions=raw_decisions,
+        runtime_controller=object(),
+        runtime_controller_metadata={
+            "kind": "relation_graph_two_head_critic",
+            "config": RelationGraphRuntimeConfig(use_edit=True, use_commit=False),
+        },
+    )
+
+    assert used_controller is True
+    assert all(decision.kind == "skip" for _, decision in controlled)
+    logs = graph.metadata["runtime_controller_log"]
+    assert logs[0]["signal_teacher_candidate_id"] == "MechanismProposer::repair-shared"
+    assert logs[0]["signal_teacher_kind"] == "propose_repair"
+    assert logs[0]["signal_teacher_targets"] == ["N001"]
+    assert logs[0]["signal_teacher_payload"] == {"repair": "shared"}
+    assert logs[1]["signal_teacher_candidate_id"] == "EvaluationDesigner::repair-distinct"
+    assert logs[1]["signal_teacher_selected_source"] == "signal_heuristic_control_diverse"
+
+
+def test_parallel_runtime_logs_signal_teacher_commit_on_learned_post_round_graph(
+    monkeypatch,
+) -> None:
+    class FreezeBackend:
+        name = "freeze-backend"
+
+        def generate_seed(self, graph, role):
+            raise RuntimeError("not used")
+
+        def choose_action(self, graph, round_name, role):
+            del round_name
+            branch_id = next(branch.id for branch in graph.branches.values() if branch.role == role)
+            return ActionDecision(
+                kind="freeze_branch",
+                target_ids=[],
+                payload={"branch_id": branch_id},
+                rationale="backend selected freeze",
+            )
+
+        def synthesize_final_proposal(self, graph, subgraph):
+            raise RuntimeError("not used")
+
+    class ContinueController:
+        def score_commit_graph(self, graph, *, snapshot=None):
+            return 0.40
+
+    monkeypatch.setattr(
+        SignalHeuristicController,
+        "score_commit_graph",
+        lambda self, graph, snapshot=None: 0.70,
+    )
+
+    graph = IdeaGraph(topic="topic", literature=["paper a"])
+    build_seed_graphs(graph)
+    merge_seed_graphs(graph)
+    result = execute_parallel_role_round(
+        graph,
+        round_name="Round3",
+        collaboration_backend=FreezeBackend(),
+        runtime_controller=ContinueController(),
+        runtime_controller_metadata={
+            "kind": "relation_graph_two_head_critic",
+            "config": RelationGraphRuntimeConfig(
+                use_edit=False,
+                use_commit=True,
+                min_commit_round=2,
+                gamma_commit=0.50,
+            ),
+        },
+        progress_callback=None,
+    )
+
+    row = result.post_round_commit_rows[0]
+    assert row["commit_supervision"]["label"] == 0
+    assert row["signal_teacher_commit_probability"] == 0.70
+    assert row["signal_teacher_commit_threshold"] == 0.62
+    assert row["signal_teacher_should_commit"] is True
 
 
 def test_parallel_runtime_uses_nonlearned_policy_controller_for_role_local_edit_selection() -> None:

@@ -30,7 +30,13 @@ from .relation_graph_runtime_critic import (
 from .critic_policy import commit_threshold_for_round
 from .runtime_critic import select_text_critic_candidate
 from .role_activation import active_roles_for_round
-from .signal_heuristic_control import graph_signal_payload as _heuristic_graph_signal_payload
+from .signal_heuristic_control import (
+    SIGNAL_HEURISTIC_COMMIT_THRESHOLD,
+    SIGNAL_HEURISTIC_COMMIT_THRESHOLDS,
+    SIGNAL_HEURISTIC_MIN_COMMIT_ROUND,
+    SignalHeuristicController,
+    graph_signal_payload as _heuristic_graph_signal_payload,
+)
 from .runtime_protocols import PARALLEL_GRAPH_V2
 
 
@@ -178,6 +184,84 @@ def _select_nonconflicting_candidate(
     return preferred_candidate, False
 
 
+def _signal_teacher_edit_counterfactual(
+    controller: SignalHeuristicController,
+    *,
+    graph,
+    round_name: str,
+    role: str,
+    valid_candidates: list[dict[str, object]],
+    used_signatures: set[tuple[object, ...]],
+) -> dict[str, object]:
+    decision = controller.choose(
+        round_name=round_name,
+        role=role,
+        candidate_specs=valid_candidates,
+        graph=graph,
+    )
+    selected_candidate_id = str(decision.get("candidate_id", "")).strip()
+    scored_candidates = [
+        dict(candidate)
+        for candidate in decision.get("scored_candidates", ())
+        if isinstance(candidate, Mapping)
+    ]
+    selected_candidate = next(
+        (
+            dict(candidate)
+            for candidate in scored_candidates
+            if str(candidate.get("candidate_id", "")).strip() == selected_candidate_id
+        ),
+        None,
+    )
+    if selected_candidate is None:
+        raise ValueError(
+            f"Signal teacher selected unavailable candidate '{selected_candidate_id}' "
+            f"for {round_name}/{role}."
+        )
+    selected_candidate, diversity_override = _select_nonconflicting_candidate(
+        scored_candidates,
+        preferred_candidate=selected_candidate,
+        used_signatures=used_signatures,
+    )
+    selected_candidate = {
+        **selected_candidate,
+        "controller_selected_source": (
+            "signal_heuristic_control_diverse"
+            if diversity_override
+            else str(decision.get("selected_source", "signal_heuristic_control")).strip()
+            or "signal_heuristic_control"
+        ),
+    }
+    if str(selected_candidate.get("kind", "")).strip() != "skip":
+        used_signatures.add(_candidate_diversity_signature(selected_candidate))
+    return selected_candidate
+
+
+def _signal_teacher_commit_counterfactual(
+    graph,
+    *,
+    round_name: str,
+    post_round_snapshot,
+) -> tuple[bool, float, float]:
+    round_index = _round_index(round_name)
+    probability = float(
+        SignalHeuristicController().score_commit_graph(
+            graph,
+            snapshot=post_round_snapshot,
+        )
+    )
+    threshold = commit_threshold_for_round(
+        round_index=round_index,
+        default_threshold=SIGNAL_HEURISTIC_COMMIT_THRESHOLD,
+        thresholds_by_round=SIGNAL_HEURISTIC_COMMIT_THRESHOLDS,
+    )
+    should_commit = (
+        round_index >= SIGNAL_HEURISTIC_MIN_COMMIT_ROUND
+        and probability >= threshold
+    )
+    return should_commit, probability, threshold
+
+
 def _record_graph_signal_trace(
     graph,
     *,
@@ -257,6 +341,8 @@ def _maybe_apply_runtime_controller(
     controlled_decisions: list[tuple[str, ActionDecision]] = []
     used_controller = False
     used_signatures: set[tuple[object, ...]] = set()
+    signal_teacher_controller = SignalHeuristicController()
+    signal_teacher_used_signatures: set[tuple[object, ...]] = set()
     snapshot_maturity = maturity_snapshot(snapshot)
     controller_state = {
         "round_index": _round_index(round_name),
@@ -295,6 +381,20 @@ def _maybe_apply_runtime_controller(
         if not valid_candidates:
             controlled_decisions.append((role, decision))
             continue
+        signal_teacher_candidate = None
+        if controller_kind in {
+            "text_critic_rerank",
+            "relation_graph_critic_rerank",
+            "relation_graph_two_head_critic",
+        }:
+            signal_teacher_candidate = _signal_teacher_edit_counterfactual(
+                signal_teacher_controller,
+                graph=snapshot,
+                round_name=round_name,
+                role=role,
+                valid_candidates=valid_candidates,
+                used_signatures=signal_teacher_used_signatures,
+            )
         heuristic_candidate_id = str(valid_candidates[0].get("candidate_id", "")).strip()
         controller_decision = None
         if controller_kind in {"fixed_control", "random_control"}:
@@ -369,6 +469,7 @@ def _maybe_apply_runtime_controller(
                     "used_heuristic_fallback": False,
                 },
                 scored_candidates=scored_candidates,
+                signal_teacher_candidate=signal_teacher_candidate,
             )
             controlled_decisions.append((role, _action_decision_from_candidate(selected_candidate)))
             used_controller = True
@@ -465,6 +566,7 @@ def _maybe_apply_runtime_controller(
                     "used_heuristic_fallback": False,
                 },
                 scored_candidates=scored_candidates,
+                signal_teacher_candidate=signal_teacher_candidate,
             )
             if str(selected_candidate.get("kind", "")).strip() != "skip":
                 used_signatures.add(_candidate_diversity_signature(selected_candidate))
@@ -535,6 +637,7 @@ def _maybe_apply_runtime_controller(
                 "used_heuristic_fallback": controller_decision.policy_decision.used_heuristic_fallback,
             },
             scored_candidates=controller_decision.scored_candidates,
+            signal_teacher_candidate=signal_teacher_candidate,
         )
         controlled_decisions.append((role, _action_decision_from_candidate(selected_candidate)))
         used_controller = True
@@ -567,6 +670,19 @@ def _runtime_commit_check(
     }
     controller_config = runtime_controller_metadata.get("config") if runtime_controller_metadata else None
     controller_kind = str((runtime_controller_metadata or {}).get("kind", "")).strip()
+    signal_teacher_should_commit = None
+    signal_teacher_commit_probability = None
+    signal_teacher_commit_threshold = None
+    if controller_kind and controller_kind != "signal_heuristic_control":
+        (
+            signal_teacher_should_commit,
+            signal_teacher_commit_probability,
+            signal_teacher_commit_threshold,
+        ) = _signal_teacher_commit_counterfactual(
+            graph,
+            round_name=round_name,
+            post_round_snapshot=post_round_snapshot,
+        )
     graph_signals, graph_signal_deficits = _controller_graph_signal_payload(
         graph,
         round_name=round_name,
@@ -649,6 +765,9 @@ def _runtime_commit_check(
             graph_signals=graph_signals,
             graph_signal_deficits=graph_signal_deficits,
             commit_guard_reason=guard_reason,
+            signal_teacher_should_commit=signal_teacher_should_commit,
+            signal_teacher_commit_probability=signal_teacher_commit_probability,
+            signal_teacher_commit_threshold=signal_teacher_commit_threshold,
         )
 
     return ParallelCommitCheckRecord(
@@ -661,6 +780,9 @@ def _runtime_commit_check(
         utility=float(post_round_snapshot.utility),
         graph_signals=graph_signals,
         graph_signal_deficits=graph_signal_deficits,
+        signal_teacher_should_commit=signal_teacher_should_commit,
+        signal_teacher_commit_probability=signal_teacher_commit_probability,
+        signal_teacher_commit_threshold=signal_teacher_commit_threshold,
     )
 
 

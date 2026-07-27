@@ -104,6 +104,9 @@ class ParallelCommitCheckRecord:
     graph_signals: dict[str, object] = field(default_factory=dict)
     graph_signal_deficits: dict[str, float] = field(default_factory=dict)
     commit_guard_reason: str = ""
+    signal_teacher_should_commit: bool | None = None
+    signal_teacher_commit_probability: float | None = None
+    signal_teacher_commit_threshold: float | None = None
 
 
 @dataclass(frozen=True)

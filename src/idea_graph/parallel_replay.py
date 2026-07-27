@@ -352,4 +352,19 @@ def build_post_round_commit_row(
             getattr(commit_check, "graph_signal_deficits", {}) or {}
         ),
         "commit_guard_reason": str(getattr(commit_check, "commit_guard_reason", "") or ""),
+        "signal_teacher_should_commit": getattr(
+            commit_check,
+            "signal_teacher_should_commit",
+            None,
+        ),
+        "signal_teacher_commit_probability": getattr(
+            commit_check,
+            "signal_teacher_commit_probability",
+            None,
+        ),
+        "signal_teacher_commit_threshold": getattr(
+            commit_check,
+            "signal_teacher_commit_threshold",
+            None,
+        ),
     }
