@@ -9,6 +9,7 @@ import sys
 from pathlib import Path
 
 import matplotlib.pyplot as plt
+from matplotlib.colors import to_hex
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -1192,11 +1193,8 @@ def test_create_action_distribution_figure_lists_active_actions_only_and_has_no_
     assert axes[1].get_title() == "Commit decisions"
     assert axes[0].get_xlabel() == ""
     assert axes[1].get_xlabel() == ""
-    edit_rgb = tuple(round(value, 4) for value in axes[0].patches[0].get_facecolor()[:3])
-    commit_rgb = tuple(round(value, 4) for value in axes[1].patches[0].get_facecolor()[:3])
-
-    assert edit_rgb == (0.4784, 0.6510, 0.7608)
-    assert commit_rgb == (0.7294, 0.7882, 0.8392)
+    assert to_hex(axes[0].patches[0].get_facecolor()) == to_hex(module.EDIT_ACTION_COLORS["add_support_edge"])
+    assert to_hex(axes[1].patches[0].get_facecolor()) == to_hex(module.COMMIT_ACTION_COLORS["continue"])
     assert [text.get_text() for text in fig.texts] == []
     plt.close(fig)
 
@@ -1313,14 +1311,12 @@ def test_create_stop_round_figure_orders_rounds_and_draws_counts() -> None:
 
     fig, ax = module.create_stop_round_distribution_figure(distribution)
 
-    assert [tick.get_text() for tick in ax.get_xticklabels()] == ["Round3", "Round4", "Round5"]
-    assert ax.get_title() == "Commit / stop round"
+    assert [tick.get_text() for tick in ax.get_xticklabels()] == ["3", "4", "5"]
+    assert [bar.get_height() for bar in ax.patches] == [2, 4, 4]
+    assert ax.get_xlabel() == "Round"
+    assert ax.get_title() == ""
     assert ax.get_ylabel() == "Episodes"
-    assert tuple(round(value, 4) for value in ax.patches[0].get_facecolor()[:3]) == (
-        0.7294,
-        0.7882,
-        0.8392,
-    )
+    assert to_hex(ax.patches[0].get_facecolor()) == to_hex(module.COMMIT_ACTION_COLORS["continue"])
     plt.close(fig)
 
 
@@ -1349,7 +1345,8 @@ def test_create_round_action_count_figure_uses_sparse_nonzero_bars() -> None:
     fig, ax = module.create_round_action_count_figure(distribution)
 
     assert [tick.get_text() for tick in ax.get_xticklabels()] == ["Round1", "Round2", "Round3"]
-    assert ax.get_title() == "Per-round edit actions"
+    assert ax.get_xlabel() == "Round"
+    assert ax.get_title() == ""
     assert ax.get_ylabel() == "Action count"
     assert len(ax.patches) == 5
     legend = ax.get_legend()

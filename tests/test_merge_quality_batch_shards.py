@@ -39,7 +39,7 @@ def test_merge_quality_batch_shards_merges_selected_rows(tmp_path: Path) -> None
     completed = subprocess.run(
         [
             sys.executable,
-            str(ROOT / "scripts" / "merge_quality_batch_shards.py"),
+            str(ROOT / "scripts" / "analysis" / "merge_quality_batch_shards.py"),
             "--shard-dirs",
             str(shard_a),
             str(shard_b),

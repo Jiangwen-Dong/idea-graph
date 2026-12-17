@@ -171,6 +171,7 @@ def execute_sequential_role_round(
         edit_patches=tuple(edit_patches),
         materialized_graph_actions=tuple(materialized_graph_actions),
         post_round_commit=post_round_commit,
+        post_round_snapshot=post_round_snapshot,
         edit_rows=tuple(dict(row) for row in edit_rows),
         post_round_commit_rows=(dict(post_round_commit_row),),
         node_count_before=node_count_before,

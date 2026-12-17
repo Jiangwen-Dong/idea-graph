@@ -62,10 +62,7 @@ RELATION_GRAPH_TWO_HEAD_MODEL_RELATIVE_DIR = (
     / "parallel_v2_twohead_gold256_st_e8_20260423"
 )
 TRACKED_JOINT_CONTROLLER_CALIBRATION_RELATIVE_PATH = (
-    Path("data")
-    / "splits"
-    / "parallel_v2"
-    / "frozen_dev_joint_controller_calibration.json"
+    Path("configs") / "frozen_dev_joint_controller_calibration.json"
 )
 FIXED_CONTROL_POLICY_RELATIVE_PATH = (
     Path("configs")
@@ -145,6 +142,9 @@ def _default_relation_graph_two_head_runtime_model_dir() -> Path:
 
 
 def _default_joint_controller_calibration_path() -> Path:
+    legacy_path = ROOT / "data" / "splits" / "parallel_v2" / "frozen_dev_joint_controller_calibration.json"
+    if legacy_path.is_file():
+        return legacy_path.resolve()
     return (ROOT / TRACKED_JOINT_CONTROLLER_CALIBRATION_RELATIVE_PATH).resolve()
 
 
@@ -2529,6 +2529,7 @@ def _build_baseline_graph(
     baseline: BaselineSpec,
 ) -> IdeaGraph:
     graph = IdeaGraph(topic=instance.topic, literature=list(instance.literature), metadata=dict(instance.metadata))
+    graph.metadata.pop("paper_search", None)  # Reserved for the current run's tool results.
     graph.metadata.setdefault(
         "literature_grounding",
         build_literature_grounding(
@@ -2819,8 +2820,11 @@ def run_baseline_experiment(
     max_rounds: int = 3,
     stop_when_mature: bool = True,
     external_baseline_config: dict[str, dict[str, Any]] | None = None,
+    paper_search: bool = False,
 ):
     baseline = get_baseline_spec(baseline_name)
+    if paper_search and baseline.strategy != "evolving_graph":
+        raise ValueError("Paper search requires an evolving-graph baseline, such as ours-eig.")
     if (
         _coerce_string(instance.metadata.get("baseline_name")) != baseline.name
         or "benchmark_input_packet" not in instance.metadata
@@ -2864,6 +2868,7 @@ def run_baseline_experiment(
             stop_when_mature=stop_when_mature,
             runtime_controller=runtime_controller,
             runtime_controller_metadata=runtime_controller_metadata,
+            paper_search=paper_search,
         )
 
     graph = _build_baseline_graph(instance, baseline=baseline)

@@ -10,10 +10,14 @@ readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
     "numpy>=1.26,<3",
+    "pypdf>=4,<8",
     "scikit-learn>=1.5,<2",
     "torch>=2.4,<3",
     "sentence-transformers>=3,<4",
 ]
+
+[project.optional-dependencies]
+test = ["pytest>=7", "matplotlib>=3.7,<4"]
 
 [tool.setuptools]
 package-dir = {"" = "src"}

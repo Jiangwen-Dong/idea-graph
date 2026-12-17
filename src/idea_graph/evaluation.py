@@ -6,6 +6,7 @@ from typing import Any
 
 from .literature_grounding import build_literature_grounding
 from .models import FinalProposal, IdeaGraph
+from .paper_tools import paper_evidence
 
 RUBRIC_NAME = "idea_graph_research_idea_eval_v1"
 
@@ -208,6 +209,8 @@ def _proposal_sections(proposal: FinalProposal | None) -> dict[str, str]:
 def _reference_texts(metadata: dict[str, Any]) -> list[str]:
     texts: list[str] = []
     texts.extend(_list_of_strings(metadata.get("reference_titles")))
+    for source in paper_evidence(metadata):
+        texts.append(f"{source['title']} {source['evidence']}")
     paper_grounding = metadata.get("paper_grounding", {})
     if isinstance(paper_grounding, dict):
         snippets = paper_grounding.get("reference_paper_snippets", [])
@@ -361,6 +364,12 @@ def _score_novelty(sections: dict[str, str], metadata: dict[str, Any]) -> IdeaMe
         if item
     )
     reference_texts = _reference_texts(metadata)
+    if metadata.get("paper_search") and not reference_texts:
+        return _available_metric(
+            key="novelty", display_name="Novelty", category="expert_style_quality",
+            score=0.0, available=False, signals={},
+            rationale="No reference material was available for a novelty comparison.",
+        )
     max_reference_similarity = max((_token_f1(proposal_core, reference) for reference in reference_texts), default=0.0)
     method_gap = 1.0 - _token_f1(
         " ".join([sections["hypothesis"], sections["method"]]),
@@ -381,6 +390,11 @@ def _score_novelty(sections: dict[str, str], metadata: dict[str, Any]) -> IdeaMe
         "Approximates novelty from the final proposal alone by rewarding distance from nearby references, "
         "a clear gap from the described existing methods, and a concrete hypothesis-method pair."
     )
+    if paper_evidence(metadata):
+        rationale = (
+            "Estimates lexical distance from the retrieved paper titles and abstract passages, "
+            "the gap from existing methods, and proposal specificity. This cannot establish novelty."
+        )
     return _available_metric(
         key="novelty",
         display_name="Novelty",

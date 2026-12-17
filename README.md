@@ -35,6 +35,7 @@
 - [🚀 Quick Start](#-quick-start)
 - [🧪 Baseline Families](#-baseline-families)
 - [🔌 OpenAI-Compatible Backend](#-openai-compatible-backend)
+- [Paper search and novelty review](#paper-search-and-novelty-review)
 - [📊 Benchmarks](#-benchmarks)
 - [🎓 Learned Controllers](#-learned-controllers)
 - [🔗 External Baselines](#-external-baselines)
@@ -106,7 +107,7 @@ Requires **Python 3.10 or newer**:
 python -m pip install -e .
 ```
 
-Core dependencies: `numpy`, `scikit-learn`, `torch`, `sentence-transformers`.
+Core dependencies include `numpy`, `pypdf`, `scikit-learn`, `torch` and `sentence-transformers`.
 
 ### ▶️ Run the Pipeline
 
@@ -180,20 +181,42 @@ Start from the public example config:
 configs/openai_compatible.example.json
 ```
 
-Set credentials through **environment variables** rather than writing keys into JSON files:
+Set credentials through an environment variable.
 
-```powershell
-# PowerShell
-$env:DASHSCOPE_API_KEY="your_real_key"
+```bash
+export DASHSCOPE_API_KEY="your_real_key"
 python scripts/check_openai_compatible.py \
   --llm-config configs/openai_compatible.example.json
 
-python scripts/run_pipeline.py \
+python scripts/run_pipeline.py --input /path/to/instance.json \
   --agent-backend openai-compatible \
   --llm-config configs/openai_compatible.example.json
 ```
 
 > **Important:** The config field `api_key_env` should contain an environment-variable name such as `DASHSCOPE_API_KEY` or `OPENAI_API_KEY`, **not a literal key**.
+
+## Paper search and novelty review
+
+Add `--paper-search` to an evolving-graph run to check an idea against published work and preprints.
+With this option the input may contain just a topic, for example
+`{"topic":"Graph neural network calibration under distribution shift"}`.
+
+```bash
+python scripts/run_pipeline.py --input /path/to/instance.json \
+  --agent-backend openai-compatible --llm-config /path/to/llm.json \
+  --baseline ours-eig --paper-search --max-rounds 3
+```
+
+1. Seed agents can request `search_papers` with a short keyword query. The run executes up to two distinct searches, giving the novelty and mechanism agents priority. It sends queries to [OpenAlex](https://help.openalex.org/api/) and falls back to [Crossref](https://www.crossref.org/documentation/retrieve-metadata/rest-api/) on an error or empty result. Each search returns up to four papers with abstracts. An optional `OPENALEX_API_KEY` environment variable is supported.
+2. The novelty agent calls `read_paper` for up to three results. For each abstract it selects a numbered passage, summarizes the contribution and compares the paper with the proposed mechanism. The pipeline looks up the original passage and pairs each contribution with its source ID. The other agents see the same evidence and comparisons before round one.
+3. After synthesis the novelty agent checks the final method against each reviewed abstract again, without another search. It identifies overlap, a possible difference and a test to distinguish the methods. Each check uses one model call per paper, subject to the configured retry limit.
+4. Inspect `paper_search.json` for queries, errors, source links, abstracts and the initial and final comparisons. Bracketed IDs in `final_proposal.md` refer to that run's source list. The comparisons are model judgments based on a limited search. They cannot establish novelty.
+
+The local novelty and grounding metrics include the titles and passages read by the agents. The novelty metric measures word overlap. If search returns no usable references and none were supplied, the metric is unavailable.
+
+Search is off by default. Enabling it sends keywords derived from your input to external services. If the agents supply no usable query, the topic can be used as the query. The deterministic backend retrieves candidates for inspection without an LLM comparison. A failed search is recorded and the graph can still finish.
+
+Official benchmark runs keep external retrieval disabled. To explore a benchmark topic with search, explicitly select `--io-mode assistant --paper-search` and keep its results separate from closed benchmark scores.
 
 ---
 
@@ -264,10 +287,11 @@ configs/fixed_control_policy.example.json
 
 ## 🧪 Tests
 
-Run the full test suite:
+Install the test and plotting dependencies, then run the full suite.
 
 ```bash
-pytest
+python -m pip install -e ".[test]"
+python -m pytest
 ```
 
 Fast smoke check:

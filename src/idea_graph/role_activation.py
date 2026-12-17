@@ -32,6 +32,13 @@ def _needs_novelty_grounding(graph) -> bool:
     novelty_nodes = _active_nodes(graph, "NoveltyClaim")
     if not novelty_nodes:
         return True
+    reviewed = graph.metadata.get("paper_search", {}).get("comparisons", [])
+    if reviewed:
+        # A graph support edge is not a comparison with published work.
+        return not any(
+            evidence.startswith(f"[{item['paper_id']}] ")
+            for node in novelty_nodes for evidence in node.evidence for item in reviewed
+        )
     for node in novelty_nodes:
         if node.evidence:
             return False

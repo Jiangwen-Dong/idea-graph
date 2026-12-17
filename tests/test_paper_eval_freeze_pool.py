@@ -130,7 +130,7 @@ def test_cli_writes_artifacts(tmp_path: Path) -> None:
     result = subprocess.run(
         [
             sys.executable,
-            str(ROOT / "scripts" / "build_paper_eval_freeze_pool.py"),
+            str(ROOT / "scripts" / "data_prep" / "build_paper_eval_freeze_pool.py"),
             "--output-root",
             str(output_root),
             "--target-aiib",
@@ -167,7 +167,7 @@ def test_cli_writes_artifacts(tmp_path: Path) -> None:
 
 
 def test_cli_defaults_block_all_current_development_sources() -> None:
-    script_path = ROOT / "scripts" / "build_paper_eval_freeze_pool.py"
+    script_path = ROOT / "scripts" / "data_prep" / "build_paper_eval_freeze_pool.py"
     spec = importlib.util.spec_from_file_location("build_paper_eval_freeze_pool", script_path)
     assert spec is not None
     module = importlib.util.module_from_spec(spec)

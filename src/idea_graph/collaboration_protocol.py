@@ -5,6 +5,7 @@ import re
 
 
 ACTION_TARGET_COUNTS = {
+    "skip": 0,
     "add_support_edge": 2,
     "add_contradiction_edge": 2,
     "add_dependency_edge": 2,
@@ -22,6 +23,11 @@ ACTION_REQUIRED_PAYLOAD_FIELDS = {
 }
 
 ACTION_PROMPT_HINTS = {
+    "skip": {
+        "target_shape": [],
+        "payload_fields": ["branch_id"],
+        "when_to_use": "Skip this turn only if no permitted edit would improve the graph.",
+    },
     "add_support_edge": {
         "target_shape": ["source_node_id", "target_node_id"],
         "payload_fields": ["branch_id"],

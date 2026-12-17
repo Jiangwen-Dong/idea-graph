@@ -41,9 +41,9 @@ class AgentBackendPromptTests(unittest.TestCase):
 
     def test_round_phase_resolves_for_extended_runs(self) -> None:
         self.assertEqual(resolve_round_phase("Round1").key, "structure")
-        self.assertEqual(resolve_round_phase("Round2").key, "stress_test")
+        self.assertEqual(resolve_round_phase("Round2").key, "repair")
         self.assertEqual(resolve_round_phase("Round3").key, "repair")
-        self.assertEqual(resolve_round_phase("Round4").key, "stress_test")
+        self.assertEqual(resolve_round_phase("Round4").key, "repair")
         self.assertEqual(resolve_round_phase("Round5").key, "repair")
 
     def test_action_prompt_discourages_defaulting_to_one_action_kind(self) -> None:
@@ -52,7 +52,9 @@ class AgentBackendPromptTests(unittest.TestCase):
         prompt = _action_system_prompt(graph, "MechanismProposer", "Round5", allowed_actions)
         self.assertIn("Do not default to a specific action kind", prompt)
         self.assertIn("propose_repair", prompt)
-        self.assertIn("Freeze a branch only when preserving it as an alternative", prompt)
+        self.assertNotIn("freeze_branch", prompt)
+        self.assertNotIn("request_evidence", prompt)
+        self.assertNotIn("mark_overlap", prompt)
         self.assertIn("Never return field references", prompt)
         self.assertNotIn('{"kind":"add_support_edge","target_ids":["N001","N002"]', prompt)
 

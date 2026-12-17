@@ -91,7 +91,7 @@ class CriticSplitRegistryTests(unittest.TestCase):
         partition_path.write_text(partition_text, encoding="utf-8")
 
         output_dir = self.tmp_dir / "registry"
-        script_path = ROOT / "scripts" / "build_critic_split_registry.py"
+        script_path = ROOT / "scripts" / "data_prep" / "build_critic_split_registry.py"
         completed = subprocess.run(
             [
                 sys.executable,

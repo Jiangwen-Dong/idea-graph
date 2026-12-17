@@ -102,7 +102,7 @@ class CriticSplitOverrideTests(unittest.TestCase):
     def test_cli_writes_split_override_rows(self) -> None:
         registry_path = self.tmp_dir / "split_registry.jsonl"
         output_path = self.tmp_dir / "split_overrides.jsonl"
-        script_path = ROOT / "scripts" / "build_critic_split_overrides.py"
+        script_path = ROOT / "scripts" / "data_prep" / "build_critic_split_overrides.py"
         write_text_file(
             registry_path,
             "".join(
@@ -148,7 +148,7 @@ class CriticSplitOverrideTests(unittest.TestCase):
     def test_cli_reports_conflicting_group_assignments(self) -> None:
         registry_path = self.tmp_dir / "split_registry_conflict.jsonl"
         output_path = self.tmp_dir / "split_overrides_conflict.jsonl"
-        script_path = ROOT / "scripts" / "build_critic_split_overrides.py"
+        script_path = ROOT / "scripts" / "data_prep" / "build_critic_split_overrides.py"
         write_text_file(
             registry_path,
             "".join(

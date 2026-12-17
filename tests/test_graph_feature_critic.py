@@ -370,7 +370,7 @@ class GraphFeatureCriticTests(unittest.TestCase):
         self.assertTrue(result.metadata_path.exists())
 
     def test_cli_train_graph_feature_critic_writes_metrics(self) -> None:
-        script_path = ROOT / "scripts" / "train_graph_feature_critic.py"
+        script_path = ROOT / "scripts" / "train" / "train_graph_feature_critic.py"
         command = [
             sys.executable,
             str(script_path),

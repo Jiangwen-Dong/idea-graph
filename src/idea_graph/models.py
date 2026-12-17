@@ -123,6 +123,7 @@ class ParallelRoleRoundResult:
     edge_count_after: int = 0
     action_count_before: int = 0
     action_count_after: int = 0
+    post_round_snapshot: MaturitySnapshot | None = None
 
 
 @dataclass

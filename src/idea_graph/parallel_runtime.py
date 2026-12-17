@@ -664,6 +664,28 @@ def _runtime_commit_check(
     )
 
 
+def _resolve_parallel_duplicates(decisions: list[tuple[str, ActionDecision]]) -> list[tuple[str, ActionDecision]]:
+    """Two agents can independently propose the same edit against the frozen graph."""
+    seen: dict[tuple[object, ...], str] = {}
+    resolved = []
+    for role, decision in decisions:
+        if decision.kind in {"add_support_edge", "add_dependency_edge", "add_contradiction_edge",
+                             "propose_repair", "attach_evidence"}:
+            signature = (decision.kind, *decision.target_ids)
+            if decision.kind == "attach_evidence":
+                signature += (str(decision.payload.get("evidence", "")).strip(),)
+            if signature in seen:
+                decision = ActionDecision(
+                    kind="skip", target_ids=[],
+                    payload={"branch_id": decision.payload.get("branch_id", "")},
+                    rationale=f"{seen[signature]} already proposed this {decision.kind} edit in this round.",
+                )
+            else:
+                seen[signature] = role
+        resolved.append((role, decision))
+    return resolved
+
+
 def execute_parallel_role_round(
     graph,
     *,
@@ -716,6 +738,7 @@ def execute_parallel_role_round(
     if used_controller:
         action_source = "parallel_controller"
         label_source = "parallel_runtime_controller_v1"
+    raw_decisions = _resolve_parallel_duplicates(raw_decisions)
     edit_rows = build_parallel_edit_rows(
         snapshot,
         round_name=round_name,
@@ -766,6 +789,7 @@ def execute_parallel_role_round(
         edit_patches=tuple(edit_patches),
         materialized_graph_actions=tuple(materialized_graph_actions),
         post_round_commit=post_round_commit,
+        post_round_snapshot=post_round_snapshot,
         edit_rows=tuple(dict(row) for row in edit_rows),
         post_round_commit_rows=(dict(post_round_commit_row),),
         node_count_before=node_count_before,

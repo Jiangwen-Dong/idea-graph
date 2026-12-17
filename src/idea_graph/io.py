@@ -36,8 +36,8 @@ def _action_source_counts(graph: IdeaGraph) -> dict[str, int]:
     return counts
 
 
-def load_instance(path: str | Path) -> ExperimentInstance:
-    return ExperimentInstance.from_json_file(path)
+def load_instance(path: str | Path, *, allow_empty_literature: bool = False) -> ExperimentInstance:
+    return ExperimentInstance.from_json_file(path, allow_empty_literature=allow_empty_literature)
 
 
 def build_run_summary(
@@ -102,6 +102,15 @@ def build_run_summary(
         "literature_grounding": graph.metadata.get("literature_grounding", {}),
         "idea_evaluation": evaluation_payload,
     }
+    report = graph.metadata.get("paper_search")
+    if report:
+        summary["paper_search"] = {
+            "status": report["status"],
+            "paper_count": len(report["papers"]),
+            "read_ids": report["read_ids"],
+            "comparisons": report["comparisons"],
+            "errors": report["errors"],
+        }
     if native_evaluation_payload is not None:
         summary["benchmark_native_evaluation"] = native_evaluation_payload
     return summary
@@ -165,6 +174,29 @@ def write_run_artifacts(
             continue
         final_proposal_lines.extend([f"## {heading}", value, ""])
 
+    report = graph.metadata.get("paper_search")
+    if report:
+        write_text_file(run_dir / "paper_search.json", json.dumps(report, indent=2, ensure_ascii=False))
+        final_proposal_lines.extend(["## Prior work checked", "", report["limitation"], ""])
+        if not report["read_ids"]:
+            final_proposal_lines.append("No retrieved abstracts were reviewed. Novelty remains unresolved.")
+        comparisons = {item["paper_id"]: item for item in report["comparisons"]}
+        if comparisons:
+            final_proposal_lines.extend(["The novelty agent suggested these comparisons for verification.", ""])
+        for pid in report["read_ids"]:
+            paper = report["papers"][pid]
+            year = f" ({paper['year']})" if paper["year"] else ""
+            final_proposal_lines.append(f"- [{pid}] {paper['title']}{year} <{paper['url']}>")
+            if pid in comparisons:
+                initial = comparisons[pid]
+                final_proposal_lines.append(f"  - **Abstract passage** “{initial['evidence']}”")
+                if final := initial.get("final_review"):
+                    final_proposal_lines.append(f"  - **Overlap** {final['overlap']}")
+                    final_proposal_lines.append(f"  - **Possible difference** {final['difference']}")
+                    final_proposal_lines.append(f"  - **Suggested test** {final['test']}")
+                else:
+                    final_proposal_lines.append(f"  - **Initial idea only** {initial['overlap']} {initial['difference']}")
+        final_proposal_lines.append("")
     write_text_file(run_dir / "final_proposal.md", "\n".join(final_proposal_lines))
     if evaluation_payload:
         write_text_file(

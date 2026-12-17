@@ -131,7 +131,7 @@ class CriticPoolExpansionTests(unittest.TestCase):
         )
 
         output_dir = self.tmp_dir / "pool"
-        script_path = ROOT / "scripts" / "build_critic_expansion_pool.py"
+        script_path = ROOT / "scripts" / "data_prep" / "build_critic_expansion_pool.py"
         completed = subprocess.run(
             [
                 sys.executable,
@@ -204,7 +204,7 @@ class CriticPoolExpansionTests(unittest.TestCase):
         )
 
         output_dir = self.tmp_dir / "pool_overlap"
-        script_path = ROOT / "scripts" / "build_critic_expansion_pool.py"
+        script_path = ROOT / "scripts" / "data_prep" / "build_critic_expansion_pool.py"
         completed = subprocess.run(
             [
                 sys.executable,
@@ -257,7 +257,7 @@ class CriticPoolExpansionTests(unittest.TestCase):
         )
 
         output_dir = self.tmp_dir / "pool_raw_fallback"
-        script_path = ROOT / "scripts" / "build_critic_expansion_pool.py"
+        script_path = ROOT / "scripts" / "data_prep" / "build_critic_expansion_pool.py"
         completed = subprocess.run(
             [
                 sys.executable,

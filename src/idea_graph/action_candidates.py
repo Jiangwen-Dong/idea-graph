@@ -67,6 +67,14 @@ def dedupe_action_specs(candidates: list[dict[str, object]]) -> list[dict[str, o
     return deduped
 
 
+def _allowed_edits(graph: IdeaGraph, role: str) -> set[str]:
+    allowed = set(allowed_actions_for_role(role))
+    report = graph.metadata.get("paper_search")
+    if report and not report["read_ids"]:
+        allowed.discard("attach_evidence")
+    return allowed
+
+
 def enumerate_candidate_specs(
     graph: IdeaGraph,
     *,
@@ -77,7 +85,7 @@ def enumerate_candidate_specs(
     from .engine import branch_for_role, generic_candidate_action_specs
 
     branch = branch_for_role(graph, role)
-    allowed = set(allowed_actions_for_role(role))
+    allowed = _allowed_edits(graph, role)
     baseline_candidate = action_spec_from_action(baseline_action, candidate_source="legacy_policy")
     baseline_candidates = (
         [baseline_candidate]
@@ -94,6 +102,11 @@ def enumerate_candidate_specs(
             and is_active_edit_action(str(candidate.get("kind", "")).strip())
         ],
     ]
+    if not candidates:
+        candidates.append(build_action_spec(
+            kind="skip", target_ids=[], payload={"branch_id": branch.id},
+            rationale="No permitted edit is available for this role.",
+        ))
     candidates.append(
         build_action_spec(
             kind="commit",
@@ -116,7 +129,7 @@ def enumerate_edit_candidate_specs(
     from .engine import branch_for_role, generic_candidate_action_specs
 
     branch = branch_for_role(graph, role)
-    allowed = set(allowed_actions_for_role(role))
+    allowed = _allowed_edits(graph, role)
     baseline_candidate = action_spec_from_action(baseline_action, candidate_source="parallel_selected")
     candidates = []
     if (

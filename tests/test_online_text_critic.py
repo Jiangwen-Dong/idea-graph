@@ -286,7 +286,7 @@ class OnlineTextCriticTests(unittest.TestCase):
                 pickle.dump(model, handle)
 
             output_dir = tmp_dir / "adapted"
-            script_path = ROOT / "scripts" / "run_online_text_critic_adaptation.py"
+            script_path = ROOT / "scripts" / "train" / "run_online_text_critic_adaptation.py"
             completed = subprocess.run(
                 [
                     sys.executable,

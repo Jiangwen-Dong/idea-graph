@@ -15,6 +15,7 @@ from idea_graph.agent_backend import OpenAICompatibleCollaborationBackend
 from idea_graph.baselines import (
     attach_baseline_metadata,
     baseline_choices,
+    get_baseline_spec,
     run_baseline_experiment,
 )
 from idea_graph.benchmarks import (
@@ -39,7 +40,7 @@ def print_progress(message: str) -> None:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="Run the deterministic idea-graph pipeline.")
+    parser = argparse.ArgumentParser(description="Run the idea-graph pipeline.")
     parser.add_argument(
         "--input",
         type=Path,
@@ -107,6 +108,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Input/output contract mode. 'auto' uses benchmark mode for official benchmark loaders and assistant mode otherwise.",
     )
     parser.add_argument(
+        "--paper-search",
+        action="store_true",
+        help="Let EIG agents search OpenAlex and Crossref for prior work in assistant mode.",
+    )
+    parser.add_argument(
         "--max-rounds",
         type=int,
         default=3,
@@ -114,9 +120,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--runtime-protocol",
-        choices=["sequential_v1", "parallel_graph_v2"],
-        default="sequential_v1",
-        help="Internal runtime protocol. Keeps the external I/O contract the same while changing round execution semantics.",
+        choices=["sequential_v1", "sequential_graph_v2", "parallel_graph_v2"],
+        help="Override the baseline's runtime protocol (parallel_graph_v2 for ours-eig).",
     )
     parser.add_argument(
         "--disable-maturity-stop",
@@ -245,6 +250,10 @@ def build_collaboration_backend(args: argparse.Namespace, settings: OpenAICompat
 
 def main() -> None:
     args = build_parser().parse_args()
+    if args.paper_search and get_baseline_spec(args.baseline).strategy != "evolving_graph":
+        raise SystemExit("--paper-search requires an evolving-graph baseline such as ours-eig.")
+    if args.paper_search and (args.io_mode == "benchmark" or (args.benchmark and args.io_mode == "auto")):
+        raise SystemExit("--paper-search requires --io-mode assistant. Closed benchmark runs exclude external retrieval.")
     if args.include_paper_assets and not args.allow_large_download:
         raise SystemExit(
             "--include-paper-assets is blocked by default because the archive is about 31 GB. "
@@ -281,13 +290,15 @@ def main() -> None:
             raise SystemExit(
                 "No input instance was provided. Use --input <instance.json> or select --benchmark."
             )
-        instance = load_instance(args.input)
+        instance = load_instance(args.input, allow_empty_literature=args.paper_search)
 
     instance = attach_baseline_metadata(
         instance,
         baseline_name=args.baseline,
         io_mode=args.io_mode,
     )
+    if args.paper_search and instance.metadata["benchmark_mode"]:
+        raise SystemExit("--paper-search requires --io-mode assistant. Closed benchmark runs exclude external retrieval.")
     llm_settings = build_openai_compatible_settings(args)
     collaboration_backend = build_collaboration_backend(args, llm_settings)
     external_baseline_config = load_external_baseline_config(args.external_baseline_config)
@@ -299,7 +310,8 @@ def main() -> None:
     experiment_metadata["agent_backend"] = args.agent_backend
     experiment_metadata["max_rounds_requested"] = max(1, args.max_rounds)
     experiment_metadata["stop_when_mature"] = not args.disable_maturity_stop
-    experiment_metadata["runtime_protocol"] = args.runtime_protocol
+    if args.runtime_protocol:
+        experiment_metadata["runtime_protocol"] = args.runtime_protocol
     if collaboration_backend is not None:
         experiment_metadata["openai_compatible"] = collaboration_backend.settings.sanitized_dict()
     if args.native_eval and llm_settings is not None:
@@ -323,6 +335,7 @@ def main() -> None:
         max_rounds=max(1, args.max_rounds),
         stop_when_mature=not args.disable_maturity_stop,
         external_baseline_config=external_baseline_config,
+        paper_search=args.paper_search,
     )
     native_evaluation = evaluate_benchmark_native(graph, settings=llm_settings) if args.native_eval else None
     run_dir = write_run_artifacts(
@@ -362,7 +375,8 @@ def main() -> None:
     print("== Baseline ==")
     print(args.baseline)
     print(f"I/O mode: {instance.metadata.get('io_mode', args.io_mode)}")
-    print(f"Runtime protocol: {instance.metadata.get('runtime_protocol', args.runtime_protocol)}")
+    if "runtime_protocol" in graph.metadata:
+        print(f"Runtime protocol: {graph.metadata['runtime_protocol']}")
     if args.external_baseline_config:
         print(f"External config: {args.external_baseline_config}")
     print()
@@ -415,6 +429,13 @@ def main() -> None:
         print()
 
     backend_diagnostics = []
+    for error in graph.metadata.get("paper_search", {}).get("errors", []):
+        backend_diagnostics.append(f"Paper search: {error}")
+    for trace in graph.metadata.get("agent_traces", []):
+        if trace.get("fallback_action") == "skip":
+            backend_diagnostics.append(
+                f"Skipped edit [{trace.get('stage')}/{trace.get('role')}]: {trace.get('error_message')}"
+            )
     if "seed_generation_error" in graph.metadata:
         backend_diagnostics.append(f"Seed generation fallback: {graph.metadata['seed_generation_error']}")
     for item in graph.metadata.get("action_errors", []):

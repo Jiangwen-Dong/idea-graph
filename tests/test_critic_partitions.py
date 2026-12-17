@@ -105,7 +105,7 @@ class CriticPartitionTests(unittest.TestCase):
 
     def test_cli_builder_writes_partition_manifest_stats_and_readme(self) -> None:
         self._write_split_manifest(self.split_rows)
-        script_path = ROOT / "scripts" / "build_critic_partition_manifest.py"
+        script_path = ROOT / "scripts" / "data_prep" / "build_critic_partition_manifest.py"
         command = [
             sys.executable,
             str(script_path),
@@ -133,7 +133,7 @@ class CriticPartitionTests(unittest.TestCase):
 
     def test_cli_builder_can_write_to_dedicated_output_dir(self) -> None:
         self._write_split_manifest(self.split_rows)
-        script_path = ROOT / "scripts" / "build_critic_partition_manifest.py"
+        script_path = ROOT / "scripts" / "data_prep" / "build_critic_partition_manifest.py"
         output_root = self.tmp_dir / "partition_outputs"
         command = [
             sys.executable,
@@ -155,7 +155,7 @@ class CriticPartitionTests(unittest.TestCase):
 
     def test_cli_builder_uses_output_dir_even_without_dataset_name(self) -> None:
         self._write_split_manifest(self.split_rows)
-        script_path = ROOT / "scripts" / "build_critic_partition_manifest.py"
+        script_path = ROOT / "scripts" / "data_prep" / "build_critic_partition_manifest.py"
         output_root = self.tmp_dir / "partition_outputs_direct"
         command = [
             sys.executable,

@@ -20,18 +20,20 @@ class ExperimentInstance:
         *,
         default_name: str = "instance",
         source_path: str = "",
+        allow_empty_literature: bool = False,
     ) -> "ExperimentInstance":
         name = str(payload.get("name", default_name)).strip() or default_name
-        topic = str(payload.get("topic", "")).strip()
+        topic = payload.get("topic")
         literature_payload = payload.get("literature", [])
 
-        if not topic:
+        if not isinstance(topic, str) or not topic.strip():
             raise ValueError("Experiment instance requires a non-empty topic.")
-        if not isinstance(literature_payload, list) or not literature_payload:
+        topic = topic.strip()
+        if not isinstance(literature_payload, list) or (not literature_payload and not allow_empty_literature):
             raise ValueError("Experiment instance requires a non-empty literature list.")
 
         literature = [str(item).strip() for item in literature_payload if str(item).strip()]
-        if not literature:
+        if not literature and not allow_empty_literature:
             raise ValueError("Experiment instance contains no usable literature strings.")
 
         metadata = payload.get("metadata", {})
@@ -48,7 +50,7 @@ class ExperimentInstance:
         )
 
     @classmethod
-    def from_json_file(cls, path: str | Path) -> "ExperimentInstance":
+    def from_json_file(cls, path: str | Path, *, allow_empty_literature: bool = False) -> "ExperimentInstance":
         file_path = Path(path)
         import json
 
@@ -59,6 +61,7 @@ class ExperimentInstance:
             payload,
             default_name=file_path.stem,
             source_path=str(file_path),
+            allow_empty_literature=allow_empty_literature,
         )
 
     def as_dict(self) -> dict[str, Any]:

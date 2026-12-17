@@ -25,6 +25,7 @@ from .collaboration_protocol import (
     resolve_round_phase,
 )
 from .literature_grounding import build_literature_grounding
+from .paper_tools import MAX_READS, PaperTools, paper_evidence, prior_work_summary
 from .models import (
     Branch,
     Edge,
@@ -393,7 +394,7 @@ def llm_action_alignment_error(graph: IdeaGraph, round_name: str, action: GraphA
         if action.kind == "propose_repair":
             return (
                 "Repair-phase action proposed a repair even though no unresolved contradictions remain. "
-                "Prefer freeze_branch, add_support_edge, or attach_evidence on any remaining weak node."
+                "Prefer add_support_edge or attach_evidence on a remaining weak node."
             )
         return None
 
@@ -410,6 +411,15 @@ def llm_action_alignment_error(graph: IdeaGraph, round_name: str, action: GraphA
 
     if action.kind == "attach_evidence":
         if action.target_ids and action.target_ids[0] in contradiction_node_ids:
+            return None
+        # The novelty agent has an independent grounding task even when another
+        # branch still needs a repair. Only accept a verified paper attachment.
+        if (
+            action.role == "NoveltyExaminer"
+            and action.target_ids
+            and graph.nodes[action.target_ids[0]].type == "NoveltyClaim"
+            and action.payload.get("paper_id") in graph.metadata.get("paper_search", {}).get("read_ids", [])
+        ):
             return None
         return (
             "Repair-phase attach_evidence action does not address any unresolved contradiction-related node. "
@@ -437,6 +447,10 @@ def branch_for_role(graph: IdeaGraph, role: str) -> Branch:
 
 
 def literature_item(graph: IdeaGraph, index: int) -> str:
+    sources = paper_evidence(graph.metadata)
+    if sources:
+        source = sources[index % len(sources)]
+        return f"[{source['paper_id']}] {source['evidence']}"
     if not graph.literature:
         return "No literature item available."
     return graph.literature[index % len(graph.literature)]
@@ -538,9 +552,11 @@ def build_seed_graphs(graph: IdeaGraph) -> None:
             )
 
 
-def build_seed_graphs_with_backend(graph: IdeaGraph, backend: CollaborationBackend) -> None:
-    for role in ROLE_NAMES:
-        draft = backend.generate_seed(graph, role)
+def build_seed_graphs_with_backend(graph: IdeaGraph, backend: CollaborationBackend) -> dict[str, str]:
+    # Commit the complete set together. A failed later role must not leave
+    # duplicate branches when the engine falls back to deterministic seeds.
+    drafts = [(role, backend.generate_seed(graph, role)) for role in ROLE_NAMES]
+    for role, draft in drafts:
         append_agent_trace(graph, stage="seed_generation", role=role, trace=draft.trace)
 
         branch = create_branch(graph, role)
@@ -581,6 +597,42 @@ def build_seed_graphs_with_backend(graph: IdeaGraph, backend: CollaborationBacke
                 branch_id=branch.id,
                 note=draft.rationale or f"LLM seed relation from {role}",
             )
+    return {role: draft.search_query for role, draft in drafts if getattr(draft, "search_query", "")}
+
+
+def _review_prior_work(
+    graph: IdeaGraph,
+    queries: dict[str, str],
+    backend: CollaborationBackend | None,
+    progress_callback: Callable[[str], None] | None,
+) -> None:
+    tools = PaperTools(excluded_title=str(graph.metadata.get("target_paper") or ""))
+    # Collect requests before snapshots are copied. All roles see the same paper IDs.
+    for role in dict.fromkeys(("NoveltyExaminer", "MechanismProposer", *queries)):
+        if role in queries:
+            tools.search_papers(queries[role], role=role)
+    if not tools.papers:
+        topic = _clean_topic_text(graph.topic).removeprefix("Ideation topic keyword: ")
+        tools.search_papers(topic, role="NoveltyExaminer")
+    review = getattr(backend, "review_papers", None)
+    if tools.papers and callable(review):
+        try:
+            review(graph, tools)
+        except (ValueError, RuntimeError) as exc:
+            tools.errors.append(f"Paper review failed ({type(exc).__name__})")
+    elif tools.papers:
+        for pid in list(tools.papers)[:MAX_READS]:
+            tools.read_paper(pid)
+    report = tools.report()
+    graph.metadata["paper_search"] = report
+    emit_progress(
+        graph, progress_callback, stage="paper_search",
+        message=(
+            f"Paper search {report['status']}: {len(tools.papers)} papers, "
+            f"{len(tools.read_ids)} abstracts read, {len(tools.comparisons)} comparisons."
+        ),
+        details={"errors": tools.errors},
+    )
 
 
 def ensure_core_node_coverage(graph: IdeaGraph) -> None:
@@ -2158,6 +2210,16 @@ def validate_action(graph: IdeaGraph, action: GraphAction) -> None:
         if value is None or (isinstance(value, str) and not value.strip()):
             raise ValueError(f"Action {action.id} ({action.kind}) is missing payload.{field_name}.")
 
+    if action.kind == "attach_evidence" and graph.metadata.get("paper_search"):
+        sources = {
+            f"[{source['paper_id']}] {source['evidence']}": source["paper_id"]
+            for source in paper_evidence(graph.metadata)
+        }
+        paper_id = sources.get(str(action.payload["evidence"]))
+        if not paper_id or action.payload.get("paper_id", paper_id) != paper_id:
+            raise ValueError("Evidence must match an abstract passage read during this run.")
+        action.payload["paper_id"] = paper_id
+
 
 def emit_progress(
     graph: IdeaGraph,
@@ -2179,6 +2241,8 @@ def emit_progress(
 
 def apply_action(graph: IdeaGraph, action: GraphAction) -> None:
     validate_action(graph, action)
+    if action.kind == "skip":
+        return
     graph.actions.append(action)
     branch_id = str(action.payload["branch_id"])
 
@@ -3235,6 +3299,8 @@ def synthesize_proposal(graph: IdeaGraph, subgraph: dict[str, object]) -> FinalP
         evaluation = _clean_evaluation_text(raw_evaluation, topic_text=topic_text, raw_topic=graph.topic)
 
     existing_methods = grounding.existing_methods_summary
+    if report := graph.metadata.get("paper_search"):
+        existing_methods = prior_work_summary(report)
 
     motivation = benchmark_motivation or _sentences_to_paragraph(
         [
@@ -3285,8 +3351,18 @@ def run_experiment(
     progress_callback: Callable[[str], None] | None = None,
     max_rounds: int = 3,
     stop_when_mature: bool = True,
+    paper_search: bool = False,
 ) -> IdeaGraph:
     graph = IdeaGraph(topic=topic, literature=literature, metadata=dict(metadata or {}))
+    # Only a trusted caller can authorize a network lookup. Ignore input-file reports.
+    graph.metadata.pop("paper_search", None)
+    if paper_search:
+        mode = graph.metadata.get("io_mode")
+        if (graph.metadata.get("benchmark_mode") or mode == "benchmark"
+                or (graph.metadata.get("benchmark") and mode != "assistant")):
+            raise ValueError("Paper search requires assistant mode. Benchmark mode excludes external retrieval.")
+        graph.metadata["paper_search"] = {}
+    queries: dict[str, str] = {}
     runtime_protocol = (
         str(graph.metadata.get("runtime_protocol", "sequential_v1")).strip()
         or "sequential_v1"
@@ -3332,7 +3408,7 @@ def run_experiment(
                 stage="seed_generation",
                 message="Generating seed graphs with the OpenAI-compatible backend.",
             )
-            build_seed_graphs_with_backend(graph, collaboration_backend)
+            queries = build_seed_graphs_with_backend(graph, collaboration_backend)
         except Exception as exc:
             graph.metadata["seed_generation_error"] = str(exc)
             graph.metadata["seed_generation_fallback"] = "deterministic"
@@ -3376,6 +3452,8 @@ def run_experiment(
         message=f"Seed merge complete: {len(graph.active_nodes())} active nodes, {len(graph.edges)} edges.",
         details={"active_nodes": len(graph.active_nodes()), "edges": len(graph.edges)},
     )
+    if paper_search:
+        _review_prior_work(graph, queries, collaboration_backend, progress_callback)
     if runtime_controller_metadata is not None:
         emit_progress(
             graph,
@@ -3470,7 +3548,7 @@ def run_experiment(
                 graph.metadata,
                 result.post_round_commit_rows,
             )
-            snapshot = maturity_snapshot(graph)
+            snapshot = result.post_round_snapshot or maturity_snapshot(graph)
             graph.round_summaries.append((round_name, snapshot))
             if result.post_round_commit.should_commit and graph.matured_at_round is None:
                 graph.matured_at_round = round_name
@@ -3589,7 +3667,7 @@ def run_experiment(
                 graph.metadata,
                 result.post_round_commit_rows,
             )
-            snapshot = maturity_snapshot(graph)
+            snapshot = result.post_round_snapshot or maturity_snapshot(graph)
             graph.round_summaries.append((round_name, snapshot))
             if result.post_round_commit.should_commit and graph.matured_at_round is None:
                 graph.matured_at_round = round_name

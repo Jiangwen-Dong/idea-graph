@@ -34,3 +34,20 @@ def test_run_pipeline_requires_input_when_no_benchmark(monkeypatch: pytest.Monke
 
     with pytest.raises(SystemExit, match="Use --input <instance.json> or select --benchmark"):
         run_pipeline.main()
+
+
+def test_paper_search_does_not_change_closed_benchmark_or_baseline_defaults(monkeypatch):
+    args = build_parser().parse_args([])
+    assert args.paper_search is False
+    assert args.runtime_protocol is None
+    monkeypatch.setattr(sys, "argv", ["run_pipeline.py", "--benchmark", "liveideabench", "--paper-search"])
+    with pytest.raises(SystemExit, match="--io-mode assistant"):
+        run_pipeline.main()
+
+
+def test_topic_only_input_requires_search(tmp_path):
+    path = tmp_path / "topic.json"
+    path.write_text('{"topic":"Graph calibration"}', encoding="utf-8")
+    with pytest.raises(ValueError, match="literature"):
+        run_pipeline.load_instance(path)
+    assert run_pipeline.load_instance(path, allow_empty_literature=True).literature == []
