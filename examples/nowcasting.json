@@ -1,0 +1,8 @@
+{
+  "name": "radar-nowcasting",
+  "topic": "Probabilistic short-term precipitation nowcasting from radar observations",
+  "literature": [
+    "A single forecast can hide uncertainty about where a storm will move.",
+    "A useful comparison would hold radar inputs and lead times fixed and measure how well predicted probabilities match observed rainfall."
+  ]
+}

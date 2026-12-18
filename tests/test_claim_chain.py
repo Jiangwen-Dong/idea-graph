@@ -248,6 +248,7 @@ class ClaimChainTests(unittest.TestCase):
         self.assertEqual(chain["slots"]["mechanism"], expected["mechanism"])
         self.assertEqual(chain["slots"]["evaluation"], expected["evaluation"])
         self.assertEqual(chain["slots"]["caveat"], expected["caveat"])
+        self.assertEqual(chain["subgraph"]["node_ids"], [node["id"] for node in chain["selected_nodes"]])
         self.assertTrue(chain["coverage"]["is_synthesis_ready"])
 
     def test_claim_chain_handles_liveideabench_weak_context_without_fake_literature_gap(self) -> None:

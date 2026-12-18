@@ -22,8 +22,8 @@ def ensure_parent_dir(path: Path | str) -> None:
     os.makedirs(_windows_safe_path(parent), exist_ok=True)
 
 
-def ensure_dir(path: Path | str) -> None:
-    os.makedirs(_windows_safe_path(path), exist_ok=True)
+def ensure_dir(path: Path | str, *, exist_ok: bool = True) -> None:
+    os.makedirs(_windows_safe_path(path), exist_ok=exist_ok)
 
 
 def read_text_file(path: Path | str, *, encoding: str = "utf-8") -> str:

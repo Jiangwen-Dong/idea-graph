@@ -1,8 +1,9 @@
 from __future__ import annotations
 
+from datetime import datetime
+from itertools import count
 import json
 from pathlib import Path
-from datetime import datetime
 import re
 
 from .fs_utils import ensure_dir, write_text_file
@@ -19,7 +20,8 @@ from .models import IdeaGraph
 
 def slugify(text: str) -> str:
     slug = re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")
-    return slug or "run"
+    # Leave room for the timestamp and collision suffix in a directory name.
+    return slug[:200].rstrip("-") or "run"
 
 
 def _action_source_counts(graph: IdeaGraph) -> dict[str, int]:
@@ -125,8 +127,15 @@ def write_run_artifacts(
 ) -> Path:
     output_root = Path(output_root)
     timestamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-    run_dir = output_root / f"{timestamp}-{slugify(instance.name)}"
-    ensure_dir(run_dir)
+    stem = f"{timestamp}-{slugify(instance.name)}"
+    # Claim the directory atomically. Parallel runs may finish in the same second.
+    for attempt in count(1):
+        run_dir = output_root / (stem if attempt == 1 else f"{stem}-{attempt}")
+        try:
+            ensure_dir(run_dir, exist_ok=False)
+        except FileExistsError:
+            continue
+        break
 
     evaluation = evaluate_graph(graph)
     graph_payload = graph_as_dict(graph)

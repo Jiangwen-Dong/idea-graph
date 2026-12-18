@@ -341,7 +341,7 @@ def select_claim_chain(graph: IdeaGraph, node_ids: set[str] | None = None) -> di
             for node in selected_nodes
         ],
         "subgraph": {
-            "node_ids": list(selected_node_ids),
+            "node_ids": [node.id for node in selected_nodes],
             "edge_ids": [edge.id for edge in selected_edges],
             "core_node_ids": [slot_id for slot_id in slots.values() if slot_id],
             "selection_mode": "claim_chain",

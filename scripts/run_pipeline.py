@@ -40,14 +40,23 @@ def print_progress(message: str) -> None:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="Run the idea-graph pipeline.")
-    parser.add_argument(
+    parser = argparse.ArgumentParser(
+        description="Generate a research proposal from a local topic or benchmark item.",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=(
+            "Try a bundled example from the repository root\n"
+            "  python3 scripts/run_pipeline.py --input examples/nowcasting.json\n"
+            "  python3 scripts/run_pipeline.py --input examples/graph-calibration.json --paper-search"
+        ),
+    )
+    source = parser.add_mutually_exclusive_group()
+    source.add_argument(
         "--input",
         type=Path,
         default=None,
-        help="Path to a JSON instance file. Required unless --benchmark is provided.",
+        help="JSON file with a topic and literature notes. A topic alone works with --paper-search.",
     )
-    parser.add_argument(
+    source.add_argument(
         "--benchmark",
         choices=["ai_idea_bench_2025", "liveideabench"],
         help="Use an official benchmark loader instead of a local instance JSON.",
@@ -56,7 +65,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--benchmark-index",
         type=int,
         default=0,
-        help="Benchmark selector when --benchmark is provided. Meaning depends on the benchmark.",
+        help="AI Idea Bench ID or LiveIdeaBench row (default: 0).",
     )
     parser.add_argument(
         "--benchmark-keyword",
@@ -87,19 +96,20 @@ def build_parser() -> argparse.ArgumentParser:
         "--output-dir",
         type=Path,
         default=ROOT / "outputs",
-        help="Directory where run artifacts will be written.",
+        help="Parent directory for run artifacts (default: outputs/).",
     )
     parser.add_argument(
         "--agent-backend",
         choices=["deterministic", "openai-compatible"],
         default="deterministic",
-        help="Multi-agent backend to use for seed generation, collaboration actions, and final synthesis.",
+        help="Use deterministic templates (default) or a running OpenAI-compatible model.",
     )
     parser.add_argument(
         "--baseline",
+        metavar="METHOD",
         choices=baseline_choices(),
         default="ours-eig",
-        help="Runnable local baseline wrapper to execute under the shared benchmark I/O contract.",
+        help="Generation method (default: %(default)s). Choose from %(choices)s.",
     )
     parser.add_argument(
         "--io-mode",
@@ -110,13 +120,13 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--paper-search",
         action="store_true",
-        help="Let EIG agents search OpenAlex and Crossref for prior work in assistant mode.",
+        help="Send search queries to OpenAlex or Crossref in assistant mode. Model agents also compare abstracts.",
     )
     parser.add_argument(
         "--max-rounds",
         type=int,
         default=3,
-        help="Maximum number of collaboration rounds to execute.",
+        help="Maximum collaboration rounds (default: %(default)s).",
     )
     parser.add_argument(
         "--runtime-protocol",
@@ -290,7 +300,10 @@ def main() -> None:
             raise SystemExit(
                 "No input instance was provided. Use --input <instance.json> or select --benchmark."
             )
-        instance = load_instance(args.input, allow_empty_literature=args.paper_search)
+        try:
+            instance = load_instance(args.input, allow_empty_literature=args.paper_search)
+        except (OSError, ValueError) as exc:
+            raise SystemExit(f"Cannot load {args.input}. {exc}") from None
 
     instance = attach_baseline_metadata(
         instance,
@@ -299,7 +312,10 @@ def main() -> None:
     )
     if args.paper_search and instance.metadata["benchmark_mode"]:
         raise SystemExit("--paper-search requires --io-mode assistant. Closed benchmark runs exclude external retrieval.")
-    llm_settings = build_openai_compatible_settings(args)
+    try:
+        llm_settings = build_openai_compatible_settings(args)
+    except (OSError, ValueError) as exc:
+        raise SystemExit(f"Cannot load model settings. {exc}") from None
     collaboration_backend = build_collaboration_backend(args, llm_settings)
     external_baseline_config = load_external_baseline_config(args.external_baseline_config)
     if args.native_eval and llm_settings is None:
@@ -368,7 +384,7 @@ def main() -> None:
     print("== Backend ==")
     print(args.agent_backend)
     if collaboration_backend is not None:
-        print(f"Base URL: {collaboration_backend.settings.base_url}")
+        print(f"Base URL: {collaboration_backend.settings.display_base_url}")
         print(f"Model: {collaboration_backend.settings.model}")
     print()
 

@@ -1,12 +1,14 @@
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77.0.3"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "idea-graph"
 version = "0.1.0"
-description = "Prototype for scientific ideation with evolving idea graphs"
+description = "Multi-agent scientific ideation with Evolving Idea Graphs and literature search"
 readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
 requires-python = ">=3.10"
 dependencies = [
     "numpy>=1.26,<3",
@@ -18,6 +20,10 @@ dependencies = [
 
 [project.optional-dependencies]
 test = ["pytest>=7", "matplotlib>=3.7,<4"]
+
+[project.urls]
+Repository = "https://github.com/Jiangwen-Dong/idea-graph"
+Issues = "https://github.com/Jiangwen-Dong/idea-graph/issues"
 
 [tool.setuptools]
 package-dir = {"" = "src"}

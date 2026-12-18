@@ -1,11 +1,10 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Mapping, Sequence
+from typing import TYPE_CHECKING, Any, Mapping, Sequence
 
-from sklearn.feature_extraction.text import TfidfVectorizer
-from sklearn.linear_model import LogisticRegression
-from sklearn.pipeline import Pipeline
+if TYPE_CHECKING:
+    from sklearn.pipeline import Pipeline
 
 
 def _as_optional_float(value: object) -> float | None:
@@ -94,6 +93,10 @@ def train_text_critic(
         raise ValueError("train_examples must contain both positive and negative labels.")
     if sample_weights is not None and len(sample_weights) != len(train_examples):
         raise ValueError("sample_weights must match the number of train_examples.")
+
+    from sklearn.feature_extraction.text import TfidfVectorizer
+    from sklearn.linear_model import LogisticRegression
+    from sklearn.pipeline import Pipeline
 
     pipeline = Pipeline(
         [

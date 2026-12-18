@@ -83,7 +83,7 @@ class OpenAICompatibleChatClient:
                 error_text = exc.read().decode("utf-8", errors="replace")
                 raise RuntimeError(
                     self._format_http_error(payload=payload, status_code=exc.code, error_text=error_text)
-                ) from exc
+                ) from None
             except TimeoutError as exc:
                 if attempt + 1 >= attempts:
                     raise RuntimeError(
@@ -128,7 +128,8 @@ class OpenAICompatibleChatClient:
         status_code: int,
         error_text: str,
     ) -> str:
-        message = f"OpenAI-compatible request failed with status {status_code}: {error_text}"
+        # Providers may echo credentials or private input. Errors can be saved in graph.json.
+        message = f"OpenAI-compatible request failed with status {status_code}."
         if self._provider_family() != "dashscope":
             return message
 

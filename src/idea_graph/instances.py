@@ -29,12 +29,12 @@ class ExperimentInstance:
         if not isinstance(topic, str) or not topic.strip():
             raise ValueError("Experiment instance requires a non-empty topic.")
         topic = topic.strip()
-        if not isinstance(literature_payload, list) or (not literature_payload and not allow_empty_literature):
-            raise ValueError("Experiment instance requires a non-empty literature list.")
+        if not isinstance(literature_payload, list) or any(not isinstance(item, str) for item in literature_payload):
+            raise ValueError("The literature field must be a list of strings.")
 
-        literature = [str(item).strip() for item in literature_payload if str(item).strip()]
+        literature = [item.strip() for item in literature_payload if item.strip()]
         if not literature and not allow_empty_literature:
-            raise ValueError("Experiment instance contains no usable literature strings.")
+            raise ValueError("Supply a non-empty literature list or use --paper-search for a topic-only input.")
 
         metadata = payload.get("metadata", {})
         if not isinstance(metadata, dict):

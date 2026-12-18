@@ -1,9 +1,12 @@
 from __future__ import annotations
 
-import sys
+from io import BytesIO
+import json
 from pathlib import Path
-from unittest.mock import patch
+import sys
 import unittest
+from unittest.mock import patch
+from urllib.error import HTTPError
 
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "src"
@@ -29,6 +32,41 @@ class _FakeResponse:
 
 
 class OpenAICompatibleChatClientTests(unittest.TestCase):
+    def test_display_settings_hide_credentials_without_changing_requests(self) -> None:
+        settings = OpenAICompatibleSettings.from_mapping({
+            "base_url": "https://user:private-password@host.example:8123/v1?key=private-query#private-fragment",
+            "api_key": "private-key",
+            "model": "test-model",
+            "extra_headers": {"X-Custom": "private-header"},
+            "extra_body": {"provider": {"params": ["private-body"]}},
+        })
+        public = settings.sanitized_dict()
+        self.assertEqual(public["base_url"], "https://host.example:8123/v1")
+        self.assertEqual(public["model"], "test-model")
+        self.assertNotIn("private-", json.dumps(public))
+        self.assertNotIn("private-", repr(settings))
+        self.assertEqual(settings.extra_headers["X-Custom"], "private-header")
+        self.assertEqual(settings.extra_body["provider"], {"params": ["private-body"]})
+
+    def test_http_errors_keep_status_and_provider_hint_without_echoing_input(self) -> None:
+        settings = OpenAICompatibleSettings(
+            base_url="https://dashscope.aliyuncs.com/compatible-mode/v1",
+            api_key="private-key",
+            model="qwen3-8b",
+        )
+        error = HTTPError(
+            settings.base_url, 400, "Bad request", {},
+            BytesIO(b"private-key: parameter.enable_thinking must be set to false for non-streaming calls"),
+        )
+        with patch("idea_graph.llm.urlopen", side_effect=error):
+            with self.assertRaises(RuntimeError) as caught:
+                OpenAICompatibleChatClient(settings).create_chat_completion(
+                    messages=[{"role": "user", "content": "test"}],
+                )
+        self.assertIn("400", str(caught.exception))
+        self.assertIn("DashScope hint", str(caught.exception))
+        self.assertNotIn("private-key", str(caught.exception))
+
     def test_dashscope_qwen3_disables_thinking_for_non_streaming_calls(self) -> None:
         settings = OpenAICompatibleSettings.from_mapping(
             {

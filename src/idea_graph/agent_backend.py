@@ -2094,7 +2094,8 @@ def _rewrite_imperative_method_sentences(text: Any) -> str:
         if match:
             rewritten.append(f"The method is designed to {match.group(1).strip().rstrip('.')}.")
             continue
-        rewritten.append(f"The method uses {re.sub(r'^Use\s+', '', stripped, flags=re.IGNORECASE).rstrip('.')}.")
+        method = re.sub(r"^Use\s+", "", stripped, flags=re.IGNORECASE).rstrip(".")
+        rewritten.append(f"The method uses {method}.")
     return " ".join(rewritten)
 
 

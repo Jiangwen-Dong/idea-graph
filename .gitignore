@@ -1,0 +1,36 @@
+# Python environments, packages and test caches
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+/.pytest_cache/
+/.ruff_cache/
+/.coverage
+/build/
+/dist/
+.DS_Store
+
+# Local credentials and provider settings
+.env
+.env.*
+!.env.example
+.inference_key
+/configs/*local*.json
+/configs/*private*.json
+
+# Benchmark caches, runs, scratch workspaces and checkpoints
+/data/
+/outputs/
+/o/
+/.tmp-tests/
+/.tmp-baselines/
+/.tmp-external-baseline-runs/
+/models/
+/checkpoints/
+*.log
+*.ckpt
+*.pt
+*.pth
+*.pkl
+*.safetensors

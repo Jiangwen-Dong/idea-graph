@@ -1,17 +1,9 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any, Mapping, Sequence
-
-import torch
+from typing import TYPE_CHECKING, Any, Mapping, Sequence
 
 from .models import IdeaGraph
-from .relation_graph_critic_data import (
-    RelationGraphBatch,
-    RelationGraphRuntimeBatch,
-    RelationGraphVocabularies,
-    build_relation_graph_runtime_batch,
-)
 from .relation_graph_runtime_critic import (
     _load_text_backend,
     _load_torch_checkpoint,
@@ -20,12 +12,12 @@ from .relation_graph_runtime_critic import (
     _try_write_vocabularies_snapshot,
     _unsafe_runtime_candidates_from_batch,
 )
-from .relation_graph_two_head_data import (
-    RelationGraphCommitBatch,
-    _build_vocabularies,
-    _load_jsonl,
-)
-from .relation_graph_two_head_model import RelationGraphTwoHeadCritic
+
+if TYPE_CHECKING:
+    import torch
+
+    from .relation_graph_critic_data import RelationGraphBatch, RelationGraphRuntimeBatch, RelationGraphVocabularies
+    from .relation_graph_two_head_model import RelationGraphTwoHeadCritic
 
 
 class LoadedRelationGraphTwoHeadRuntimeCritic:
@@ -49,6 +41,8 @@ class LoadedRelationGraphTwoHeadRuntimeCritic:
         candidate_specs: Sequence[Mapping[str, Any]],
         use_commit: bool,
     ) -> RelationGraphRuntimeBatch:
+        from .relation_graph_critic_data import build_relation_graph_runtime_batch
+
         return build_relation_graph_runtime_batch(
             graph=graph,
             candidate_specs=candidate_specs,
@@ -68,12 +62,18 @@ class LoadedRelationGraphTwoHeadRuntimeCritic:
         }
 
     def score_runtime_batch(self, batch: RelationGraphBatch) -> list[float]:
+        import torch
+
         self.model.eval()
         with torch.no_grad():
             scores = self.model.score_edit_batch(batch.to(self.device)).detach().cpu().tolist()
         return [float(value) for value in scores]
 
     def score_commit_graph(self, graph: IdeaGraph, *, snapshot: Any | None = None) -> float:
+        import torch
+
+        from .relation_graph_two_head_data import RelationGraphCommitBatch
+
         if snapshot is None:
             from .engine import maturity_snapshot
 
@@ -142,6 +142,8 @@ def _load_two_head_vocabularies(
             "Two-head runtime model is missing vocabularies.json and training_config "
             "does not point to existing dataset_dir/g1_dataset_dir."
         )
+    from .relation_graph_two_head_data import _build_vocabularies, _load_jsonl
+
     edit_rows = _load_jsonl(dataset_dir / "edit_head_rows.jsonl")
     commit_rows = _load_jsonl(dataset_dir / "commit_head_rows.jsonl")
     vocabs = _build_vocabularies(
@@ -156,6 +158,10 @@ def _load_two_head_vocabularies(
 def load_relation_graph_two_head_runtime_bundle(
     model_dir: Path | str,
 ) -> LoadedRelationGraphTwoHeadRuntimeCritic:
+    import torch
+
+    from .relation_graph_two_head_model import RelationGraphTwoHeadCritic
+
     resolved = Path(model_dir).resolve()
     training_config = _require_json_object(resolved / "training_config.json")
     metadata = _require_json_object(resolved / "metadata.json")

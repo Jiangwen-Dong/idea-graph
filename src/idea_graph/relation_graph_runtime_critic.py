@@ -4,9 +4,7 @@ from dataclasses import dataclass
 import json
 import math
 from pathlib import Path
-from typing import Any, Mapping, Sequence
-
-import torch
+from typing import TYPE_CHECKING, Any, Mapping, Sequence
 
 from .critic_policy import (
     CriticPolicyDecision,
@@ -16,17 +14,18 @@ from .critic_policy import (
     commit_threshold_for_round,
 )
 from .models import IdeaGraph
-from .relation_graph_critic_data import (
-    HashTextEmbeddingBackend,
-    RelationGraphBatch,
-    RelationGraphRuntimeBatch,
-    RelationGraphRuntimeRowDiagnostics,
-    RelationGraphVocabularies,
-    SentenceTransformerEmbeddingBackend,
-    build_relation_graph_runtime_batch,
-    build_relation_graph_vocabularies,
-)
-from .relation_graph_critic_model import RelationGraphCritic
+
+# The default runtime uses the graph signals below without loading a neural critic.
+if TYPE_CHECKING:
+    import torch
+
+    from .relation_graph_critic_data import (
+        RelationGraphBatch,
+        RelationGraphRuntimeBatch,
+        RelationGraphRuntimeRowDiagnostics,
+        RelationGraphVocabularies,
+    )
+    from .relation_graph_critic_model import RelationGraphCritic
 
 
 @dataclass(frozen=True)
@@ -909,6 +908,8 @@ def _build_runtime_batch(
             "runtime_bundle must provide build_runtime_batch(...) or provide "
             "both vocabularies/vocabs and text_backend."
         )
+    from .relation_graph_critic_data import build_relation_graph_runtime_batch
+
     return build_relation_graph_runtime_batch(
         graph=graph,
         candidate_specs=candidate_specs,
@@ -962,6 +963,8 @@ class LoadedRelationGraphRuntimeCritic:
         candidate_specs: Sequence[Mapping[str, Any]],
         use_commit: bool,
     ) -> RelationGraphRuntimeBatch:
+        from .relation_graph_critic_data import build_relation_graph_runtime_batch
+
         return build_relation_graph_runtime_batch(
             graph=graph,
             candidate_specs=candidate_specs,
@@ -984,6 +987,8 @@ class LoadedRelationGraphRuntimeCritic:
         }
 
     def score_runtime_batch(self, batch: RelationGraphBatch) -> list[float]:
+        import torch
+
         self.model.eval()
         with torch.no_grad():
             scores = self.model(batch.to(self.device)).detach().cpu().tolist()
@@ -998,6 +1003,8 @@ def _require_json_object(path: Path) -> dict[str, Any]:
 
 
 def _load_text_backend(training_config: Mapping[str, Any]) -> Any:
+    from .relation_graph_critic_data import HashTextEmbeddingBackend, SentenceTransformerEmbeddingBackend
+
     backend_name = str(training_config.get("text_backend", "")).strip()
     if backend_name == "hash":
         return HashTextEmbeddingBackend(dim=int(training_config.get("embedding_dim", 0) or 0))
@@ -1036,6 +1043,8 @@ def _vocabularies_snapshot_payload(vocabs: RelationGraphVocabularies) -> dict[st
 
 
 def _load_vocabularies_from_snapshot(path: Path) -> RelationGraphVocabularies:
+    from .relation_graph_critic_data import RelationGraphVocabularies
+
     payload = _require_json_object(path)
     return RelationGraphVocabularies(
         node_type_to_id=_normalized_vocab_mapping(payload.get("node_type_to_id", {}), field_name="node_type_to_id"),
@@ -1066,6 +1075,8 @@ def _load_relation_graph_vocabularies(
     if snapshot_path.exists():
         return _load_vocabularies_from_snapshot(snapshot_path)
 
+    from .relation_graph_critic_data import build_relation_graph_vocabularies
+
     vocabs = build_relation_graph_vocabularies(
         candidate_dataset_dir=Path(str(training_config["candidate_dataset_dir"])),
         g1_dataset_dir=Path(str(training_config["g1_dataset_dir"])),
@@ -1076,6 +1087,8 @@ def _load_relation_graph_vocabularies(
 
 
 def _load_torch_checkpoint(path: Path) -> Any:
+    import torch
+
     try:
         return torch.load(path, map_location="cpu", weights_only=True)
     except TypeError:
@@ -1105,6 +1118,8 @@ def _edge_linear_indices_from_state_dict(
     *,
     layer_index: int,
 ) -> list[int]:
+    import torch
+
     prefix = f"layers.{layer_index}.edge_linears."
     suffix = ".weight"
     indices: set[int] = set()
@@ -1132,6 +1147,8 @@ def _maybe_pad_legacy_unknown_embedding_row(
     vocab_name: str,
     unknown_id: int,
 ) -> None:
+    import torch
+
     checkpoint_tensor = state_dict.get(key)
     if not isinstance(checkpoint_tensor, torch.Tensor):
         raise ValueError(f"Checkpoint is missing tensor '{key}'.")
@@ -1174,6 +1191,8 @@ def _maybe_pad_legacy_unknown_edge_linears(
     edge_type_count: int,
     unknown_edge_type_id: int,
 ) -> None:
+    import torch
+
     expected_indices = list(range(edge_type_count))
     legacy_indices = expected_indices[:-1]
     for layer_index in range(layer_count):
@@ -1268,6 +1287,10 @@ def _apply_legacy_unknown_bucket_compatibility(
 
 
 def load_relation_graph_runtime_bundle(model_dir: Path | str) -> LoadedRelationGraphRuntimeCritic:
+    import torch
+
+    from .relation_graph_critic_model import RelationGraphCritic
+
     resolved = Path(model_dir).resolve()
     training_config = _require_json_object(resolved / "training_config.json")
     metadata = _require_json_object(resolved / "metadata.json")

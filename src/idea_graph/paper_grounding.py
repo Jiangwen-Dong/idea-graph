@@ -6,11 +6,12 @@ import io
 import json
 from pathlib import Path
 import re
-from typing import Any
+from typing import TYPE_CHECKING, Any
 import unicodedata
 from zipfile import ZipFile
 
-from pypdf import PdfReader
+if TYPE_CHECKING:
+    from pypdf import PdfReader
 
 PAPER_SNIPPET_CACHE_VERSION = "v4"
 
@@ -233,6 +234,8 @@ def build_paper_snippet_from_file(
         if cached is not None:
             return cached
 
+    from pypdf import PdfReader
+
     reader = PdfReader(str(file_path))
     text = _extract_text(reader)
     raw_title = _guess_title(text)
@@ -294,6 +297,8 @@ def build_paper_snippet_from_zip_entry(
             if cached is not None:
                 return cached
         data = archive.read(entry_name)
+
+    from pypdf import PdfReader
 
     reader = PdfReader(io.BytesIO(data))
     text = _extract_text(reader)

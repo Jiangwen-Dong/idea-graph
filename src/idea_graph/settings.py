@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 
 VALID_REASONING_MODES = {"auto", "off", "on"}
@@ -39,8 +40,8 @@ def _ensure_object_dict(value: Any) -> dict[str, object]:
 
 @dataclass(frozen=True)
 class OpenAICompatibleSettings:
-    base_url: str
-    api_key: str
+    base_url: str = field(repr=False)
+    api_key: str = field(repr=False)
     model: str
     provider: str = "auto"
     reasoning_mode: str = "auto"
@@ -50,8 +51,8 @@ class OpenAICompatibleSettings:
     max_retries: int = 2
     api_key_env: str = "OPENAI_API_KEY"
     role_models: dict[str, str] = field(default_factory=dict)
-    extra_headers: dict[str, str] = field(default_factory=dict)
-    extra_body: dict[str, object] = field(default_factory=dict)
+    extra_headers: dict[str, str] = field(default_factory=dict, repr=False)
+    extra_body: dict[str, object] = field(default_factory=dict, repr=False)
     json_mode: bool = False
 
     @classmethod
@@ -116,9 +117,20 @@ class OpenAICompatibleSettings:
     def model_for_role(self, role: str) -> str:
         return self.role_models.get(role, self.model)
 
+    @property
+    def display_base_url(self) -> str:
+        """Keep credentials and query parameters out of logs and run metadata."""
+        try:
+            parts = urlsplit(self.base_url)
+        except ValueError:
+            return "[redacted]"
+        if not parts.netloc:
+            return "[redacted]"
+        return parts._replace(netloc=parts.netloc.rsplit("@", 1)[-1], query="", fragment="").geturl()
+
     def sanitized_dict(self) -> dict[str, object]:
         return {
-            "base_url": self.base_url,
+            "base_url": self.display_base_url,
             "model": self.model,
             "provider": self.provider,
             "reasoning_mode": self.reasoning_mode,
@@ -128,8 +140,9 @@ class OpenAICompatibleSettings:
             "max_retries": self.max_retries,
             "api_key_env": self.api_key_env,
             "role_models": self.role_models,
-            "extra_headers": self.extra_headers,
-            "extra_body": self.extra_body,
+            # Provider-specific options may carry secrets under arbitrary names.
+            "extra_headers": {key: "[redacted]" for key in self.extra_headers},
+            "extra_body": {key: "[redacted]" for key in self.extra_body},
             "json_mode": self.json_mode,
         }
 

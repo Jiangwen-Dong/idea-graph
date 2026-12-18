@@ -85,7 +85,10 @@ def build_settings(args: argparse.Namespace) -> OpenAICompatibleSettings:
 
 def main() -> None:
     args = build_parser().parse_args()
-    settings = build_settings(args)
+    try:
+        settings = build_settings(args)
+    except (OSError, ValueError) as exc:
+        raise SystemExit(f"Cannot load model settings. {exc}") from None
     client = OpenAICompatibleChatClient(settings)
     result = client.create_chat_completion(
         messages=[
@@ -98,7 +101,7 @@ def main() -> None:
     )
 
     print("== Endpoint ==")
-    print(settings.base_url)
+    print(settings.display_base_url)
     print()
 
     print("== Model ==")

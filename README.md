@@ -1,323 +1,135 @@
-<div align="center">
+<h1 align="center">
+  <img src="assets/idea-graph.svg" alt="idea-graph — Evolving Idea Graphs for multi-agent scientific ideation" width="100%">
+</h1>
 
-# 🧠 idea-graph
+<p align="center">
+  <a href="#quick-start">Quick start</a> &nbsp;·&nbsp;
+  <a href="#paper-search">Paper search</a> &nbsp;·&nbsp;
+  <a href="#how-it-works">How it works</a> &nbsp;·&nbsp;
+  <a href="#run-outputs">Run outputs</a> &nbsp;·&nbsp;
+  <a href="#benchmarks">Benchmarks</a> &nbsp;·&nbsp;
+  <a href="scripts/README.md">Research guide</a>
+</p>
 
-**Evolving Idea Graphs (EIG) for Multi-Agent Scientific Ideation**
+**idea-graph** turns a research topic into a proposal you can inspect claim by claim. Five agents share an **Evolving Idea Graph (EIG)**. They propose a mechanism, flag risks, check prior work, design an experiment, and explain why the result would matter.
 
-[![Python](https://img.shields.io/badge/python-3.10%2B-blue)](https://www.python.org/)
-[![PyTorch](https://img.shields.io/badge/PyTorch-%3E%3D2.4-ee4c2c)](https://pytorch.org/)
-[![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+With paper search enabled, you can trace a novelty claim to a passage in a real abstract and see what experiment might distinguish the proposed method from prior work.
 
-</div>
+## Quick start
 
-`idea-graph` is a Python research prototype for scientific ideation with Evolving Idea Graphs (EIG). It represents a developing research idea as a **typed graph**, lets role-specialized agents edit that shared state, and synthesizes a final proposal from the committed graph.
-
-<div align="center">
-  <img src="assets/fig-framework.png" alt="EIG Framework" width="88%">
-</div>
-
----
-
-## 🌟 Key Features
-
-- 🔄 **Evolving Idea Graphs** – Represent developing research ideas as typed graphs with nodes (claims, hypotheses, evidence) and edges (support, contradiction, dependency).
-- 🤖 **Role-Specialized Agents** – Multiple agents collaboratively edit a shared graph state, each with distinct responsibilities.
-- 🧠 **Learned Controller** – Shared-encoder two-head graph critic decides which edits to accept and when to stop iterating.
-- ⚡ **Parallel Runtime** – Frozen-snapshot protocol enables concurrent agent execution per round, faster than sequential update.
-- 📊 **Benchmark-Ready** – Built-in loaders for AI Idea Bench 2025 and LiveIdeaBench with benchmark-faithful evaluation.
-
----
-
-## 📋 Table of Contents
-
-- [✨ What Is Included](#-what-is-included)
-- [🌟 Key Features](#-key-features)
-- [🚀 Quick Start](#-quick-start)
-- [🧪 Baseline Families](#-baseline-families)
-- [🔌 OpenAI-Compatible Backend](#-openai-compatible-backend)
-- [Paper search and novelty review](#paper-search-and-novelty-review)
-- [📊 Benchmarks](#-benchmarks)
-- [🎓 Learned Controllers](#-learned-controllers)
-- [🔗 External Baselines](#-external-baselines)
-- [🧪 Tests](#-tests)
-- [🧹 Repository Hygiene](#-repository-hygiene)
-
----
-
-## ✨ What Is Included
-
-| Component | Description |
-|-----------|-------------|
-| `src/idea_graph/` | Core EIG graph data models and runtime logic |
-| `tests/` | Unit tests and smoke checks |
-| `configs/` | Configuration examples for backends and control policies |
-| `scripts/` | Pipeline runners, analysis, data prep, evaluation, and training |
-
-- **Deterministic local backend** for smoke tests and reproducible graph mechanics
-- **OpenAI-compatible backend** support for local provider configuration
-- **Benchmark loader** and evaluation code paths
-- **Baseline adapters** and controller variants
-- **Training pipeline** for graph critics with offline supervision collection
-
-### 📂 Project Structure
-
-```
-idea-graph/
-├── src/idea_graph/      # Core EIG runtime and data models
-├── tests/               # Unit tests and smoke checks
-├── configs/             # Backend and control policy configs
-├── scripts/             # Pipeline runners, eval, and training
-├── assets/              # Documentation figures
-├── outputs/             # Runtime artifacts (gitignored)
-└── data/                # Benchmark datasets (gitignored)
-```
-
-### 📂 Public Entrypoints
+Run the [radar nowcasting example](examples/nowcasting.json) with **Python 3.10+**. This first run uses the standard library and deterministic templates. It needs no API key, GPU, or package installation.
 
 ```bash
-# Main pipeline
-python scripts/run_pipeline.py ...
-
-# Backend connectivity check
-python scripts/check_openai_compatible.py ...
-
-# Benchmark fetchers
-python scripts/fetch_ai_idea_bench_2025.py
-python scripts/fetch_liveideabench.py
+git clone https://github.com/Jiangwen-Dong/idea-graph.git
+cd idea-graph
+python3 scripts/run_pipeline.py --input examples/nowcasting.json
 ```
 
-Research utilities are grouped under:
+Open `final_proposal.md` in the directory printed under `Artifacts`. For this example, expect **5 branches, 3 rounds, and 8 graph edits**. The template output helps you check the pipeline. Use a model for research proposals and paper comparisons.
 
-- `scripts/analysis/`
-- `scripts/data_prep/`
-- `scripts/eval/`
-- `scripts/train/`
+To try your own topic, edit a copy of the example. Supply a `topic` and a `literature` list of short notes or excerpts. The filename supplies the name if you omit `name`.
 
-See [`scripts/README.md`](scripts/README.md) for the grouped layout.
+## Paper search
 
----
+### Retrieve papers without a model
 
-## 🚀 Quick Start
-
-### 📦 Installation
-
-Requires **Python 3.10 or newer**:
+The [graph calibration example](examples/graph-calibration.json) contains only a topic. Adding `--paper-search` sends a search query to OpenAlex and, if needed, Crossref. You can omit the `literature` list in this mode.
 
 ```bash
-python -m pip install -e .
+python3 scripts/run_pipeline.py --input examples/graph-calibration.json --paper-search
 ```
 
-Core dependencies include `numpy`, `pypdf`, `scikit-learn`, `torch` and `sentence-transformers`.
+Open `paper_search.json` to inspect the queries, titles, source links, and abstracts. The deterministic backend retrieves papers and leaves the comparisons to you.
 
-### ▶️ Run the Pipeline
+### Ask the agents to compare prior work
 
-On your own JSON instance:
+Choose a model endpoint and set the named environment variable in your shell. Keep the key itself out of the JSON file.
+
+| Endpoint | Configuration | Key variable |
+| --- | --- | --- |
+| Local vLLM serving `qwen3-8b` on port 8000 | [vllm.example.json](configs/vllm.example.json) | `IDEA_GRAPH_API_KEY` |
+| DashScope hosted Qwen | [openai_compatible.example.json](configs/openai_compatible.example.json) | `DASHSCOPE_API_KEY` |
+
+Set `config` to the matching file. For a different OpenAI-compatible endpoint, edit `base_url`, `model`, and `api_key_env` in a local copy. The connectivity check and the pipeline send prompts to the configured endpoint and may incur provider charges.
 
 ```bash
-python scripts/run_pipeline.py --input /path/to/instance.json
+config=configs/vllm.example.json
+python3 scripts/check_openai_compatible.py --llm-config "$config"
+python3 scripts/run_pipeline.py --input examples/graph-calibration.json \
+  --agent-backend openai-compatible --llm-config "$config" --paper-search
 ```
 
-The input JSON should contain the fields `name`, `topic`, and `literature`. A minimal example:
+Look for **Prior work checked** in `final_proposal.md`. In one Qwen3-8B run, `[P1]` referred to [Bahi’s preprint on graph neural network calibration](https://arxiv.org/abs/2607.10804). Here is a summary of the agent’s comparison.
 
-```json
-{
-  "name": "my-idea",
-  "topic": "Collaborative scientific ideation over typed idea graphs",
-  "literature": [
-    "Prior systems often decide too early over whole drafts.",
-    "Structured state can preserve partial claims and dependencies."
-  ],
-  "metadata": {
-    "source": "local"
-  }
-}
-```
+| Question | What the run suggested |
+| --- | --- |
+| What overlaps? | Both methods aim to keep a graph model’s confidence aligned with its accuracy when the data distribution changes. |
+| What might differ? | The preprint derives a temperature scaling strategy. The proposal trains with adversarial perturbations. |
+| How could we check? | Keep the graph, model architecture, and distribution shift fixed. Compare calibration error after temperature scaling and after adversarial training. |
 
-Runs write artifacts under `outputs/`.
+Paper IDs belong to one run. Search results and model judgments can vary. **An abstract comparison cannot establish novelty.** Read the source before relying on a claim.
 
-### 🎛️ Run a Specific Baseline
+<details>
+<summary><strong>How the paper tools work and what leaves your machine</strong></summary>
+
+1. The seed agents suggest keyword queries. `search_papers` runs at most two distinct queries, prioritizing the novelty and mechanism agents. It can use the topic if needed. Each query returns up to four papers with abstracts from [OpenAlex](https://openalex.org/), with [Crossref](https://www.crossref.org/) as a fallback. The optional `OPENALEX_API_KEY` variable supplies an OpenAlex key.
+2. The novelty agent can use `read_paper` on up to three results. It selects numbered passages. The pipeline copies the text from the retrieved abstracts and shares the evidence with all roles before the first round.
+3. After synthesis the agent checks the final method against each reviewed abstract, with one additional model call per paper before retries. It records overlap, a possible difference, and a suggested test.
+
+Search is off by default. Enabling it sends queries to external indexes. A configured model endpoint receives prompts, including relevant input and evidence. If retrieval fails, the run can still finish. Check `status` and `errors` in `paper_search.json` before interpreting the proposal.
+
+</details>
+
+## How it works
+
+The [graph schema](src/idea_graph/schema.py) distinguishes a problem, hypothesis, method, risk, and evaluation plan. Edges record which claims support, contradict, or depend on one another.
+
+1. **Seed.** Each role starts a branch. When enabled, paper search supplies evidence before round one.
+2. **Edit.** In the default `ours-eig` run, active agents read the same snapshot. The runtime merges their proposed edits and checks whether the graph is ready to commit.
+3. **Synthesize.** Once the graph is ready or the run reaches its round limit (three by default), the writer turns a [selected chain of claims](src/idea_graph/claim_chain.py) into a proposal.
+
+The figure shows the optional [two-head graph critic](scripts/README.md#learned-controllers), which can score both edits and the decision to commit. The default run uses graph-based rules and needs no checkpoint.
+
+![Agents edit a shared graph of claims. The optional graph critic scores edits and decides when to synthesize a proposal.](assets/fig-framework.png)
+
+## Run outputs
+
+Each run gets a directory under `outputs/`. Use `--output-dir` to choose a different parent.
+
+| Open this file | To find |
+| --- | --- |
+| `final_proposal.md` | The hypothesis, method, experiment plan, limitations, and any prior work checked |
+| `paper_search.json` | Search calls, source links, abstracts, and comparisons when search is enabled |
+| `summary.json` | Round count, stopping reason, action sources, and scores |
+| `graph.json` | Nodes, edges, agent actions, and the subgraph used for the proposal |
+| `evaluation.md` and `evaluation.json` | Local diagnostics, including a word-overlap measure of novelty |
+
+When search is enabled, the novelty diagnostic compares wording against the titles and passages the agents read. If there is no retrieved evidence or other reference metadata, the score is unavailable.
+
+## Benchmarks
+
+Try one item from [AI Idea Bench 2025](https://huggingface.co/datasets/yanshengqiu/AI_Idea_Bench_2025) or [LiveIdeaBench](https://huggingface.co/datasets/6cf/liveideabench). These commands fetch missing metadata into `data/benchmarks/` and exercise the loaders with deterministic agents.
 
 ```bash
-# One-shot generation
-python scripts/run_pipeline.py --input /path/to/instance.json --baseline direct
-
-# Single-agent revision
-python scripts/run_pipeline.py --input /path/to/instance.json --baseline self-refine
-
-# Full EIG with parallel graph runtime
-python scripts/run_pipeline.py --input /path/to/instance.json \
-  --baseline ours-eig --runtime-protocol parallel_graph_v2
+python3 scripts/run_pipeline.py --benchmark ai_idea_bench_2025 --benchmark-index 13 --download-if-missing
+python3 scripts/run_pipeline.py --benchmark liveideabench --benchmark-index 47 --download-if-missing
 ```
 
----
+Closed benchmark runs exclude paper search. For exploration, `--io-mode assistant --paper-search` enables retrieval on a benchmark topic. Keep those runs separate from closed comparisons.
 
-## 🧪 Baseline Families
+See the [research guide](scripts/README.md) for model-backed evaluation, scoring limits, baseline comparisons, and controller training.
 
-| Family | Baseline Key | Description |
-|--------|--------------|-------------|
-| Direct | `direct` | One-shot proposal generation |
-| Self-Refine | `self-refine` | Single-agent iterative revision |
-| **EIG (Ours)** | `ours-eig` | Full EIG with graph-based collaboration and learned control |
-| Graph of Thoughts | `graph-of-thought` | Single-model graph reasoning |
-| AI-Researcher | `ai-researcher` | Multi-stage literature-grounded pipeline |
-| SciPIP | `scipip` | Structured planning-and-drafting pipeline |
-| VirSci | `virsci` | Discussion-oriented multi-agent proposal system |
+## Development
 
-**Controller variants** (for `ours-eig`):
-
-- Text critic
-- Relation-graph critic
-- Two-head graph critic
-- Signal-heuristic control
-- Random control
-
----
-
-## 🔌 OpenAI-Compatible Backend
-
-Start from the public example config:
+Install the full research dependencies for PDF processing, learned controllers, and tests. These commands assume a Bash shell at the repository root.
 
 ```bash
-configs/openai_compatible.example.json
-```
-
-Set credentials through an environment variable.
-
-```bash
-export DASHSCOPE_API_KEY="your_real_key"
-python scripts/check_openai_compatible.py \
-  --llm-config configs/openai_compatible.example.json
-
-python scripts/run_pipeline.py --input /path/to/instance.json \
-  --agent-backend openai-compatible \
-  --llm-config configs/openai_compatible.example.json
-```
-
-> **Important:** The config field `api_key_env` should contain an environment-variable name such as `DASHSCOPE_API_KEY` or `OPENAI_API_KEY`, **not a literal key**.
-
-## Paper search and novelty review
-
-Add `--paper-search` to an evolving-graph run to check an idea against published work and preprints.
-With this option the input may contain just a topic, for example
-`{"topic":"Graph neural network calibration under distribution shift"}`.
-
-```bash
-python scripts/run_pipeline.py --input /path/to/instance.json \
-  --agent-backend openai-compatible --llm-config /path/to/llm.json \
-  --baseline ours-eig --paper-search --max-rounds 3
-```
-
-1. Seed agents can request `search_papers` with a short keyword query. The run executes up to two distinct searches, giving the novelty and mechanism agents priority. It sends queries to [OpenAlex](https://help.openalex.org/api/) and falls back to [Crossref](https://www.crossref.org/documentation/retrieve-metadata/rest-api/) on an error or empty result. Each search returns up to four papers with abstracts. An optional `OPENALEX_API_KEY` environment variable is supported.
-2. The novelty agent calls `read_paper` for up to three results. For each abstract it selects a numbered passage, summarizes the contribution and compares the paper with the proposed mechanism. The pipeline looks up the original passage and pairs each contribution with its source ID. The other agents see the same evidence and comparisons before round one.
-3. After synthesis the novelty agent checks the final method against each reviewed abstract again, without another search. It identifies overlap, a possible difference and a test to distinguish the methods. Each check uses one model call per paper, subject to the configured retry limit.
-4. Inspect `paper_search.json` for queries, errors, source links, abstracts and the initial and final comparisons. Bracketed IDs in `final_proposal.md` refer to that run's source list. The comparisons are model judgments based on a limited search. They cannot establish novelty.
-
-The local novelty and grounding metrics include the titles and passages read by the agents. The novelty metric measures word overlap. If search returns no usable references and none were supplied, the metric is unavailable.
-
-Search is off by default. Enabling it sends keywords derived from your input to external services. If the agents supply no usable query, the topic can be used as the query. The deterministic backend retrieves candidates for inspection without an LLM comparison. A failed search is recorded and the graph can still finish.
-
-Official benchmark runs keep external retrieval disabled. To explore a benchmark topic with search, explicitly select `--io-mode assistant --paper-search` and keep its results separate from closed benchmark scores.
-
----
-
-## 📊 Benchmarks
-
-Fetch the official benchmark files:
-
-```bash
-python scripts/fetch_ai_idea_bench_2025.py
-python scripts/fetch_liveideabench.py
-```
-
-Datasets are hosted on HuggingFace:
-
-- [AI Idea Bench 2025](https://huggingface.co/datasets/yanshengqiu/AI_Idea_Bench_2025)
-- [LiveIdeaBench](https://huggingface.co/datasets/6cf/liveideabench)
-
-Then run by benchmark index:
-
-```bash
-python scripts/run_pipeline.py --benchmark ai_idea_bench_2025 --benchmark-index 0
-python scripts/run_pipeline.py --benchmark liveideabench --benchmark-index 0
-```
-
-Auto-fetch missing metadata:
-
-```bash
-python scripts/run_pipeline.py --benchmark ai_idea_bench_2025 \
-  --benchmark-index 0 --download-if-missing
-```
-
-Override the local cache location:
-
-```bash
-python scripts/run_pipeline.py --benchmark ai_idea_bench_2025 \
-  --benchmark-index 0 --benchmark-root /path/to/benchmarks
-```
-
-> **Note:** Benchmark assets are downloaded to local paths under `data/benchmarks/` by default.
-
----
-
-## 🎓 Learned Controllers
-
-The repository includes controller integration paths and training code for:
-
-- Text critics
-- Relation-graph critics
-- Two-head graph critics
-- Signal-heuristic control
-- Random control
-
-The training pipeline is in `scripts/train/`. It consumes offline profiling traces collected under the EIG runtime and produces trained critic checkpoints. See `scripts/train/` for training configuration and `scripts/data_prep/` for supervision corpus construction.
-
----
-
-## 🔗 External Baselines
-
-The external baselines `ai-researcher`, `scipip`, and `virsci` require local copies of their upstream repositories plus local configuration. Their temporary workspaces are written to `outputs/tmp/external-baseline-runs/` by default.
-
-The fixed-control ablation uses the example schedule:
-
-```bash
-configs/fixed_control_policy.example.json
-```
-
----
-
-## 🧪 Tests
-
-Install the test and plotting dependencies, then run the full suite.
-
-```bash
+python3 -m venv .venv
+source .venv/bin/activate
 python -m pip install -e ".[test]"
-python -m pytest
+python -m pytest -q
 ```
 
-Fast smoke check:
+Keep local settings in `configs/*.local.json`. The [ignore rules](.gitignore) also cover the default output and data directories. Review traces before sharing them because they can contain prompts and input text.
 
-```bash
-pytest tests/test_benchmark_mode_and_baselines.py \
-       tests/test_experiment_plans.py -q
-```
-
----
-
-## 🧹 Repository Hygiene
-
-Before pushing, verify no artifacts are staged:
-
-```bash
-git status --short
-git ls-files outputs data docs models checkpoints
-```
-
-The second command should return **nothing** for a clean push. Keep API keys, generated outputs, benchmark datasets, trained models, and internal plans outside Git.
-
----
-
-<div align="center">
-
-**[⬆ Back to Top](#-idea-graph)**
-
-</div>
+[Source](src/idea_graph/) · [Examples](examples/) · [Tests](tests/) · [MIT license](LICENSE)

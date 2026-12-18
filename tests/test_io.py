@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+from datetime import datetime
+import json
 import shutil
 import sys
 import tempfile
 from pathlib import Path
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "src"
@@ -23,6 +26,33 @@ class WriteRunArtifactsTests(unittest.TestCase):
 
     def tearDown(self) -> None:
         shutil.rmtree(_windows_safe_path(self.tmp_dir), ignore_errors=True)
+
+    def test_same_second_runs_keep_separate_artifacts(self) -> None:
+        with patch("idea_graph.io.datetime") as clock:
+            clock.now.return_value = datetime(2026, 5, 2, 12, 0)
+            paths = []
+            for topic in ("first", "second", "third"):
+                instance = ExperimentInstance("example", topic, ["note"], "input.json")
+                graph = IdeaGraph(topic=topic, literature=instance.literature, metadata={})
+                path = write_run_artifacts(graph, output_root=self.tmp_dir, instance=instance)
+                paths.append(path)
+                if topic == "first":
+                    (path / "paper_search.json").write_text("{}", encoding="utf-8")
+
+        self.assertEqual(paths[0].name, "20260502-120000-example")
+        self.assertEqual(len(set(paths)), 3)
+        self.assertFalse((paths[1] / "paper_search.json").exists())
+        self.assertEqual(
+            [json.loads(read_text_file(p / "summary.json"))["topic"] for p in paths],
+            ["first", "second", "third"],
+        )
+
+    def test_long_name_fits_in_one_directory_component(self) -> None:
+        instance = ExperimentInstance("test " * 100, "topic", ["note"], "input.json")
+        graph = IdeaGraph(topic=instance.topic, literature=instance.literature, metadata={})
+        path = write_run_artifacts(graph, output_root=self.tmp_dir, instance=instance)
+        self.assertLessEqual(len(path.name), 255)
+        self.assertIn("topic", read_text_file(path / "summary.json"))
 
     def test_write_run_artifacts_handles_long_windows_paths(self) -> None:
         output_root = self.tmp_dir
